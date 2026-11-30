@@ -6,6 +6,7 @@ import 'package:google_mobile_ads/google_mobile_ads.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:daeddong/core/constants/app_constants.dart';
 import 'package:daeddong/core/router/app_router.dart';
+import 'package:daeddong/core/services/review_prompt_service.dart';
 import 'package:daeddong/core/theme/app_theme.dart';
 
 void main() async {
@@ -20,6 +21,7 @@ void main() async {
     onAuthFailed: (ex) => debugPrint('Naver Map auth failed: ${ex.message}'),
   );
   await MobileAds.instance.initialize();
+  await ReviewPromptService().recordAppLaunch();
   runApp(const ProviderScope(child: DaeddongApp()));
 }
 

@@ -10,6 +10,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'package:daeddong/core/constants/app_constants.dart';
+import 'package:daeddong/core/services/review_prompt_service.dart';
 import 'package:daeddong/core/widgets/admob_banner_widget.dart';
 import 'package:daeddong/data/models/toilet_model.dart';
 import 'package:daeddong/features/favorites/providers/favorites_provider.dart';
@@ -32,8 +33,10 @@ class _MapScreenState extends ConsumerState<MapScreen> {
 
   bool _locationDenied = false;
 
-  NLatLng _currentCameraPosition =
-      const NLatLng(AppConstants.defaultLat, AppConstants.defaultLng);
+  NLatLng _currentCameraPosition = const NLatLng(
+    AppConstants.defaultLat,
+    AppConstants.defaultLng,
+  );
   double _currentZoom = 15;
 
   bool _mapReady = false;
@@ -64,14 +67,14 @@ class _MapScreenState extends ConsumerState<MapScreen> {
         }
       },
     );
-    _errorSubscription = ref.listenManual(
-      mapProvider.select((s) => s.error),
-      (_, error) {
-        if (error != null && error.contains('network')) {
-          _showNetworkErrorSnackBar();
-        }
-      },
-    );
+    _errorSubscription = ref.listenManual(mapProvider.select((s) => s.error), (
+      _,
+      error,
+    ) {
+      if (error != null && error.contains('network')) {
+        _showNetworkErrorSnackBar();
+      }
+    });
   }
 
   @override
@@ -190,11 +193,9 @@ class _MapScreenState extends ConsumerState<MapScreen> {
 
   void _loadToilets(NLatLng position, double zoom) {
     final distance = _getDistanceByZoom(zoom);
-    ref.read(mapProvider.notifier).loadToilets(
-          position.latitude,
-          position.longitude,
-          distance,
-        );
+    ref
+        .read(mapProvider.notifier)
+        .loadToilets(position.latitude, position.longitude, distance);
   }
 
   // ──────────────────────── 카메라 이벤트 ───────────────────────────
@@ -291,14 +292,14 @@ class _MapScreenState extends ConsumerState<MapScreen> {
           TextButton(
             onPressed: () {
               Navigator.pop(ctx);
-              _launchNaverMap(toilet);
+              unawaited(_launchNaverMap(toilet));
             },
             child: const Text('네이버맵'),
           ),
           TextButton(
             onPressed: () {
               Navigator.pop(ctx);
-              _launchKakaoMap(toilet);
+              unawaited(_launchKakaoMap(toilet));
             },
             child: const Text('카카오맵'),
           ),
@@ -315,9 +316,17 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     final webUrl = Uri.parse(
       'https://map.naver.com/v5/directions/-/-/-/transit?c=${toilet.longitude},${toilet.latitude},15,0,0,0,dh',
     );
-    if (!await launchUrl(appUrl)) {
-      await launchUrl(webUrl, mode: LaunchMode.externalApplication);
+    final launched = await launchUrl(appUrl);
+    if (launched) {
+      _recordNavigationSuccess();
+      return;
     }
+
+    final launchedWeb = await launchUrl(
+      webUrl,
+      mode: LaunchMode.externalApplication,
+    );
+    if (launchedWeb) _recordNavigationSuccess();
   }
 
   Future<void> _launchKakaoMap(ToiletModel toilet) async {
@@ -327,9 +336,25 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     final webUrl = Uri.parse(
       'https://map.kakao.com/link/to/${Uri.encodeComponent(toilet.name ?? '화장실')},${toilet.latitude},${toilet.longitude}',
     );
-    if (!await launchUrl(appUrl)) {
-      await launchUrl(webUrl, mode: LaunchMode.externalApplication);
+    final launched = await launchUrl(appUrl);
+    if (launched) {
+      _recordNavigationSuccess();
+      return;
     }
+
+    final launchedWeb = await launchUrl(
+      webUrl,
+      mode: LaunchMode.externalApplication,
+    );
+    if (launchedWeb) _recordNavigationSuccess();
+  }
+
+  void _recordNavigationSuccess() {
+    unawaited(
+      ref
+          .read(reviewPromptServiceProvider)
+          .recordSuccessfulCoreActionAndMaybeRequest(ReviewTrigger.navigation),
+    );
   }
 
   // ─────────────────────── 필터 바텀시트 ────────────────────────────
@@ -343,8 +368,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
       ),
       builder: (ctx) => _FilterBottomSheet(
         initialFilter: currentFilter,
-        onApply: (filter) =>
-            ref.read(mapProvider.notifier).applyFilter(filter),
+        onApply: (filter) => ref.read(mapProvider.notifier).applyFilter(filter),
       ),
     );
   }
@@ -374,14 +398,18 @@ class _MapScreenState extends ConsumerState<MapScreen> {
               label: '24시간',
               selected: filterState.isAlwaysOpen,
               onTap: () => toggle(
-                  filterState.copyWith(isAlwaysOpen: !filterState.isAlwaysOpen)),
+                filterState.copyWith(isAlwaysOpen: !filterState.isAlwaysOpen),
+              ),
             ),
             const SizedBox(width: 8),
             _MapFilterChip(
               label: '운영중',
               selected: filterState.isOperatingNow,
-              onTap: () => toggle(filterState.copyWith(
-                  isOperatingNow: !filterState.isOperatingNow)),
+              onTap: () => toggle(
+                filterState.copyWith(
+                  isOperatingNow: !filterState.isOperatingNow,
+                ),
+              ),
             ),
             const SizedBox(width: 8),
             _MapFilterChip(
@@ -395,7 +423,8 @@ class _MapScreenState extends ConsumerState<MapScreen> {
               label: '장애인',
               selected: filterState.hasDisabled,
               onTap: () => toggle(
-                  filterState.copyWith(hasDisabled: !filterState.hasDisabled)),
+                filterState.copyWith(hasDisabled: !filterState.hasDisabled),
+              ),
             ),
             const SizedBox(width: 8),
             _MapFilterChip(
@@ -465,8 +494,10 @@ class _MapScreenState extends ConsumerState<MapScreen> {
           NaverMap(
             options: const NaverMapViewOptions(
               initialCameraPosition: NCameraPosition(
-                target:
-                    NLatLng(AppConstants.defaultLat, AppConstants.defaultLng),
+                target: NLatLng(
+                  AppConstants.defaultLat,
+                  AppConstants.defaultLng,
+                ),
                 zoom: 15,
               ),
               locationButtonEnable: true,
@@ -490,7 +521,9 @@ class _MapScreenState extends ConsumerState<MapScreen> {
                 child: Container(
                   color: Colors.orange.shade700,
                   padding: const EdgeInsets.symmetric(
-                      horizontal: 16, vertical: 10),
+                    horizontal: 16,
+                    vertical: 10,
+                  ),
                   child: const Text(
                     '위치 권한을 허용하면 내 주변 화장실을 찾을 수 있어요  ›',
                     style: TextStyle(color: Colors.white, fontSize: 13),
@@ -535,7 +568,9 @@ class _MapScreenState extends ConsumerState<MapScreen> {
                 color: Colors.red.shade50,
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
-                      horizontal: 16, vertical: 12),
+                    horizontal: 16,
+                    vertical: 12,
+                  ),
                   child: Row(
                     children: [
                       const Icon(Icons.error_outline, color: Colors.red),
@@ -595,17 +630,18 @@ class _MapFilterChip extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
         decoration: BoxDecoration(
           color: selected ? color : Colors.white,
-          border: Border.all(
-            color: selected ? color : Colors.grey.shade300,
-          ),
+          border: Border.all(color: selected ? color : Colors.grey.shade300),
           borderRadius: BorderRadius.circular(20),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             if (icon != null) ...[
-              Icon(icon, size: 14,
-                  color: selected ? Colors.white : Colors.grey.shade700),
+              Icon(
+                icon,
+                size: 14,
+                color: selected ? Colors.white : Colors.grey.shade700,
+              ),
               const SizedBox(width: 4),
             ] else if (selected) ...[
               const Icon(Icons.check, size: 14, color: Colors.white),
@@ -676,9 +712,10 @@ class _FilterBottomSheetState extends State<_FilterBottomSheet> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                const Text('필터',
-                    style:
-                        TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+                const Text(
+                  '필터',
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+                ),
                 TextButton(
                   onPressed: () =>
                       setState(() => _filter = const FilterState()),
@@ -729,9 +766,10 @@ class _FilterBottomSheetState extends State<_FilterBottomSheet> {
             const SizedBox(height: 12),
 
             // 화장실 종류
-            const Text('화장실 종류',
-                style:
-                    TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+            const Text(
+              '화장실 종류',
+              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+            ),
             const SizedBox(height: 8),
             Wrap(
               spacing: 8,
@@ -740,19 +778,22 @@ class _FilterBottomSheetState extends State<_FilterBottomSheet> {
                   label: '전체',
                   selected: _filter.toiletType == null,
                   onTap: () => setState(
-                      () => _filter = _filter.copyWith(clearToiletType: true)),
+                    () => _filter = _filter.copyWith(clearToiletType: true),
+                  ),
                 ),
                 _ToiletTypeChip(
                   label: '공중화장실',
                   selected: _filter.toiletType == '공중화장실',
-                  onTap: () => setState(() => _filter =
-                      _filter.copyWith(toiletType: '공중화장실')),
+                  onTap: () => setState(
+                    () => _filter = _filter.copyWith(toiletType: '공중화장실'),
+                  ),
                 ),
                 _ToiletTypeChip(
                   label: '개방화장실',
                   selected: _filter.toiletType == '개방화장실',
-                  onTap: () => setState(() => _filter =
-                      _filter.copyWith(toiletType: '개방화장실')),
+                  onTap: () => setState(
+                    () => _filter = _filter.copyWith(toiletType: '개방화장실'),
+                  ),
                 ),
               ],
             ),
@@ -858,12 +899,19 @@ class _ToiletBottomSheet extends ConsumerWidget {
       favoritesProvider.select((list) => list.any((t) => t.seq == toilet.seq)),
     );
 
-    void toggleFavorite() {
+    Future<void> toggleFavorite() async {
       final notifier = ref.read(favoritesProvider.notifier);
       if (isFavorite) {
-        notifier.removeFavorite(toilet.seq!);
+        await notifier.removeFavorite(toilet.seq!);
       } else {
-        notifier.addFavorite(toilet);
+        await notifier.addFavorite(toilet);
+        unawaited(
+          ref
+              .read(reviewPromptServiceProvider)
+              .recordSuccessfulCoreActionAndMaybeRequest(
+                ReviewTrigger.favoriteAdded,
+              ),
+        );
       }
     }
 
@@ -894,7 +942,9 @@ class _ToiletBottomSheet extends ConsumerWidget {
                   child: Text(
                     toilet.name ?? '화장실',
                     style: const TextStyle(
-                        fontSize: 18, fontWeight: FontWeight.bold),
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                    ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -904,7 +954,7 @@ class _ToiletBottomSheet extends ConsumerWidget {
                     isFavorite ? Icons.favorite : Icons.favorite_border,
                     color: isFavorite ? Colors.red : Colors.grey.shade400,
                   ),
-                  onPressed: toggleFavorite,
+                  onPressed: () => unawaited(toggleFavorite()),
                   padding: EdgeInsets.zero,
                   constraints: const BoxConstraints(),
                 ),
@@ -914,10 +964,7 @@ class _ToiletBottomSheet extends ConsumerWidget {
 
             // 주소
             if (toilet.address != null)
-              _InfoRow(
-                icon: Icons.location_on_outlined,
-                text: toilet.address!,
-              ),
+              _InfoRow(icon: Icons.location_on_outlined, text: toilet.address!),
 
             // 개방시간
             if (toilet.openTime != null)
