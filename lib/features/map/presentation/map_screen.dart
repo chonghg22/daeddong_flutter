@@ -9,6 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'package:daeddong/core/constants/app_constants.dart';
 import 'package:daeddong/core/services/review_prompt_service.dart';
+import 'package:daeddong/core/utils/safe_launch.dart';
 import 'package:daeddong/core/widgets/admob_banner_widget.dart';
 import 'package:daeddong/data/models/toilet_model.dart';
 import 'package:daeddong/features/favorites/providers/favorites_provider.dart';
@@ -394,17 +395,21 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     final webUrl = Uri.parse(
       'https://map.naver.com/v5/directions/-/-/-/transit?c=${toilet.longitude},${toilet.latitude},15,0,0,0,dh',
     );
-    final launched = await launchUrl(appUrl);
+    final launched = await safeLaunchUrl(appUrl);
     if (launched) {
       _recordNavigationSuccess();
       return;
     }
 
-    final launchedWeb = await launchUrl(
+    final launchedWeb = await safeLaunchUrl(
       webUrl,
       mode: LaunchMode.externalApplication,
     );
-    if (launchedWeb) _recordNavigationSuccess();
+    if (launchedWeb) {
+      _recordNavigationSuccess();
+    } else {
+      _showSnackBar('지도 앱을 열 수 없어요.');
+    }
   }
 
   Future<void> _launchKakaoMap(ToiletModel toilet) async {
@@ -414,17 +419,21 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     final webUrl = Uri.parse(
       'https://map.kakao.com/link/to/${Uri.encodeComponent(toilet.name ?? '화장실')},${toilet.latitude},${toilet.longitude}',
     );
-    final launched = await launchUrl(appUrl);
+    final launched = await safeLaunchUrl(appUrl);
     if (launched) {
       _recordNavigationSuccess();
       return;
     }
 
-    final launchedWeb = await launchUrl(
+    final launchedWeb = await safeLaunchUrl(
       webUrl,
       mode: LaunchMode.externalApplication,
     );
-    if (launchedWeb) _recordNavigationSuccess();
+    if (launchedWeb) {
+      _recordNavigationSuccess();
+    } else {
+      _showSnackBar('지도 앱을 열 수 없어요.');
+    }
   }
 
   void _recordNavigationSuccess() {
