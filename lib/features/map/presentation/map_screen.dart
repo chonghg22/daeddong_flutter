@@ -1,6 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 import 'package:flutter_naver_map/flutter_naver_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -14,6 +12,7 @@ import 'package:daeddong/core/services/review_prompt_service.dart';
 import 'package:daeddong/core/widgets/admob_banner_widget.dart';
 import 'package:daeddong/data/models/toilet_model.dart';
 import 'package:daeddong/features/favorites/providers/favorites_provider.dart';
+import 'package:daeddong/features/map/presentation/marker_diff.dart';
 import 'package:daeddong/features/map/providers/map_provider.dart';
 
 // 필터 칩 바 높이 (포지셔닝 계산에 사용)
@@ -42,6 +41,12 @@ class _MapScreenState extends ConsumerState<MapScreen> {
   bool _mapReady = false;
   bool _isUpdatingMarkers = false;
 
+  /// 지금 지도에 올라가 있는 마커(id → 화장실).
+  final Map<String, ToiletModel> _markerToilets = {};
+
+  /// 갱신 중에 들어온 최신 목록. 끝나면 이것으로 한 번 더 갱신한다.
+  List<ToiletModel>? _pendingMarkers;
+
   Timer? _loadDebounce;
 
   @override
@@ -54,6 +59,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
       mapProvider.select((s) => s.filteredToiletList),
       (prev, filtered) {
         _updateMarkers(filtered);
+        if (!mounted) return;
         if (filtered.isEmpty &&
             prev != null &&
             prev.isNotEmpty &&
@@ -67,14 +73,15 @@ class _MapScreenState extends ConsumerState<MapScreen> {
         }
       },
     );
-    _errorSubscription = ref.listenManual(mapProvider.select((s) => s.error), (
-      _,
-      error,
-    ) {
-      if (error != null && error.contains('network')) {
-        _showNetworkErrorSnackBar();
-      }
-    });
+    _errorSubscription = ref.listenManual(
+      mapProvider.select((s) => s.error),
+      (_, error) {
+        if (!mounted) return;
+        if (error != null && error.startsWith(kNetworkErrorPrefix)) {
+          _showNetworkErrorSnackBar();
+        }
+      },
+    );
   }
 
   @override
@@ -170,17 +177,47 @@ class _MapScreenState extends ConsumerState<MapScreen> {
 
   Future<void> _moveToCurrentLocation() async {
     try {
+      if (!await Geolocator.isLocationServiceEnabled()) {
+        _showSnackBar('위치 서비스(GPS)가 꺼져 있어요. 기본 위치로 보여드려요.');
+        return;
+      }
+
+      // '대략적 위치'만 허용한 경우도 whileInUse 로 온다.
+      final permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied ||
+          permission == LocationPermission.deniedForever) {
+        if (mounted) setState(() => _locationDenied = true);
+        return;
+      }
+
+      // 1) 마지막 위치로 먼저 이동(즉시). 2) 현재 위치는 시간 제한을 둔다.
+      final last = await Geolocator.getLastKnownPosition()
+          .timeout(const Duration(seconds: 2), onTimeout: () => null);
+      if (last != null) await _moveCamera(last.latitude, last.longitude);
+
       final position = await Geolocator.getCurrentPosition(
-        desiredAccuracy: LocationAccuracy.high,
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+          timeLimit: Duration(seconds: 10),
+        ),
       );
-      final latLng = NLatLng(position.latitude, position.longitude);
-      _currentCameraPosition = latLng;
-      await _mapController?.updateCamera(
-        NCameraUpdate.withParams(target: latLng, zoom: 15),
-      );
-    } catch (_) {
+      await _moveCamera(position.latitude, position.longitude);
+    } on TimeoutException {
+      // 실내 등 GPS 가 약함 → 마지막 위치/기본 위치 유지
+      debugPrint('[MapScreen] 현재 위치 timeout');
+    } catch (e) {
       // 위치 오류 시 기본 위치 유지
+      debugPrint('[MapScreen] 현재 위치 오류: $e');
     }
+  }
+
+  Future<void> _moveCamera(double lat, double lng) async {
+    if (!mounted) return;
+    final latLng = NLatLng(lat, lng);
+    _currentCameraPosition = latLng;
+    await _mapController?.updateCamera(
+      NCameraUpdate.withParams(target: latLng, zoom: 15),
+    );
   }
 
   // ─────────────────────── 화장실 데이터 로드 ────────────────────────
@@ -224,37 +261,78 @@ class _MapScreenState extends ConsumerState<MapScreen> {
 
   // ────────────────────────── 마커 처리 ────────────────────────────
 
+  /// 화면 중심 기준 가까운 [kMaxMarkers] 개만, 바뀐 마커만 지도에 반영한다.
+  /// (예전: 매번 clearOverlays + 전체 addOverlayAll → 도심 줌아웃에서 ANR)
   Future<void> _updateMarkers(List<ToiletModel> toilets) async {
-    if (_mapController == null || _isUpdatingMarkers) return;
+    if (_mapController == null) return;
+    if (_isUpdatingMarkers) {
+      // 진행 중이면 버리지 않고 마지막 목록만 기억해 뒀다가 이어서 반영.
+      _pendingMarkers = toilets;
+      return;
+    }
     _isUpdatingMarkers = true;
     try {
-      // 기존 마커 전체 제거
-      await _mapController?.clearOverlays();
-      if (_mapController == null) return;
-
-      final validToilets = toilets
-          .where((t) => t.latitude != null && t.longitude != null)
-          .toList();
-
-      if (validToilets.isEmpty || _mapController == null) return;
-
-      // 마커 생성 (리스너 설정 전)
-      final pairs = <(NClusterableMarker, ToiletModel)>[];
-      for (final t in validToilets) {
-        final marker = NClusterableMarker(
-          id: 'toilet_${t.seq ?? math.Random().nextInt(999999)}',
-          position: NLatLng(t.latitude!, t.longitude!),
-        );
-        marker.setOnTapListener((_) => _showToiletBottomSheet(t));
-        pairs.add((marker, t));
+      var next = toilets;
+      while (true) {
+        await _applyMarkers(next);
+        final pending = _pendingMarkers;
+        if (pending == null || !mounted) break;
+        _pendingMarkers = null;
+        next = pending;
       }
-
-      await _mapController!.addOverlayAll(pairs.map((p) => p.$1).toSet());
-    } catch (e) {
-      debugPrint('[MapScreen] _updateMarkers 오류: $e');
+    } catch (e, st) {
+      debugPrint('[MapScreen] _updateMarkers 오류: $e\n$st');
     } finally {
       _isUpdatingMarkers = false;
     }
+  }
+
+  Future<void> _applyMarkers(List<ToiletModel> toilets) async {
+    final controller = _mapController;
+    if (controller == null || !mounted) return;
+
+    final targets = selectMarkerTargets(
+      toilets,
+      centerLat: _currentCameraPosition.latitude,
+      centerLng: _currentCameraPosition.longitude,
+    );
+    final diff = diffMarkers(_markerToilets, targets);
+    if (diff.isEmpty) return;
+
+    if (diff.clearAll) {
+      await controller.clearOverlays(type: NOverlayType.clusterableMarker);
+      _markerToilets.clear();
+    } else {
+      for (final id in diff.toRemove) {
+        await controller.deleteOverlay(
+          NOverlayInfo(type: NOverlayType.clusterableMarker, id: id),
+        );
+        _markerToilets.remove(id);
+      }
+    }
+    if (!mounted || _mapController == null) return;
+
+    if (diff.toAdd.isNotEmpty) {
+      final markers = <NClusterableMarker>{};
+      for (final id in diff.toAdd) {
+        final t = targets[id]!;
+        final marker = NClusterableMarker(
+          id: id,
+          position: NLatLng(t.latitude!, t.longitude!),
+        );
+        // 탭 시점의 최신 데이터를 쓴다(같은 id 의 정보가 갱신될 수 있음).
+        marker.setOnTapListener((_) {
+          final current = _markerToilets[id];
+          if (current != null && mounted) _showToiletBottomSheet(current);
+        });
+        markers.add(marker);
+      }
+      await controller.addOverlayAll(markers);
+    }
+    // 유지되는 마커의 정보도 최신으로 교체.
+    _markerToilets
+      ..removeWhere((id, _) => !targets.containsKey(id))
+      ..addAll(targets);
   }
 
   // ─────────────────────── 바텀시트 / 다이얼로그 ────────────────────
@@ -469,10 +547,15 @@ class _MapScreenState extends ConsumerState<MapScreen> {
   // ────────────────────────── 네트워크 에러 ─────────────────────────
 
   void _showNetworkErrorSnackBar() {
+    _showSnackBar('네트워크 연결을 확인해 주세요.');
+  }
+
+  void _showSnackBar(String message) {
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('네트워크 연결을 확인해 주세요.'),
-        duration: Duration(seconds: 2),
+      SnackBar(
+        content: Text(message),
+        duration: const Duration(seconds: 2),
       ),
     );
   }
@@ -505,6 +588,8 @@ class _MapScreenState extends ConsumerState<MapScreen> {
             clusterOptions: const NaverMapClusteringOptions(),
             onMapReady: (controller) {
               _mapController = controller;
+              // 지도가 준비되기 전에 받은 목록이 있으면 반영.
+              _updateMarkers(ref.read(mapProvider).filteredToiletList);
             },
             onCameraChange: _onCameraChange,
             onCameraIdle: _onCameraIdle,
