@@ -88,7 +88,7 @@ lib/
 - namespace: `kr.co.daeddong`
 - compileSdk: flutter 기본값
 - Java/Kotlin: VERSION_17
-- Firebase Crashlytics(+NDK): `google-services.json` 이 있을 때만 활성. 설정은 [docs/firebase-crashlytics.md](docs/firebase-crashlytics.md)
+- 크래시 확인: Play Console > Android vitals (별도 크래시 수집 SDK 없음)
 - 서명: `android/key.properties` (gitignore 대상)
 - flavor dimension: `app`
 

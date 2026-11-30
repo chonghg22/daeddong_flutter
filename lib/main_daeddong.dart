@@ -16,7 +16,7 @@ const _initTimeout = Duration(seconds: 8);
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  // 가장 먼저: 이후 초기화 실패도 Crashlytics 에 남도록.
+  // 가장 먼저: 잡히지 않은 오류가 앱을 죽이지 않고 로그로 남도록.
   await CrashReporting.init();
 
   // 각 초기화는 실패·지연되어도 첫 화면이 뜨도록 개별로 감싼다.
