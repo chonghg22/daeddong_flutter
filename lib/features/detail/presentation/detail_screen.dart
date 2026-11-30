@@ -9,6 +9,7 @@ import 'package:go_router/go_router.dart';
 
 import 'package:daeddong/data/models/toilet_model.dart';
 import 'package:daeddong/core/services/review_prompt_service.dart';
+import 'package:daeddong/core/utils/safe_launch.dart';
 import 'package:daeddong/features/detail/providers/detail_provider.dart';
 import 'package:daeddong/features/favorites/providers/favorites_provider.dart';
 
@@ -114,7 +115,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
     final appUrl = Uri.parse(
       'kakaomap://route?ep=${toilet.latitude},${toilet.longitude}&by=FOOT',
     );
-    final launched = await launchUrl(appUrl);
+    final launched = await safeLaunchUrl(appUrl);
     if (launched) {
       _recordNavigationSuccess();
       return;
@@ -125,7 +126,11 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
         : Uri.parse(
             'https://play.google.com/store/apps/details?id=net.daum.android.map',
           );
-    await launchUrl(storeUrl, mode: LaunchMode.externalApplication);
+    final openedStore = await safeLaunchUrl(
+      storeUrl,
+      mode: LaunchMode.externalApplication,
+    );
+    if (!openedStore) _showLaunchFailed();
   }
 
   Future<void> _launchNaverMap(ToiletModel toilet) async {
@@ -133,7 +138,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
     final appUrl = Uri.parse(
       'nmap://navigation?dlat=${toilet.latitude}&dlng=${toilet.longitude}&dname=$name&appname=kr.co.daeddong',
     );
-    final launched = await launchUrl(appUrl);
+    final launched = await safeLaunchUrl(appUrl);
     if (launched) {
       _recordNavigationSuccess();
       return;
@@ -144,7 +149,18 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
         : Uri.parse(
             'https://play.google.com/store/apps/details?id=com.nhn.android.nmap',
           );
-    await launchUrl(storeUrl, mode: LaunchMode.externalApplication);
+    final openedStore = await safeLaunchUrl(
+      storeUrl,
+      mode: LaunchMode.externalApplication,
+    );
+    if (!openedStore) _showLaunchFailed();
+  }
+
+  void _showLaunchFailed() {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('지도 앱을 열 수 없어요.')),
+    );
   }
 
   void _recordNavigationSuccess() {
