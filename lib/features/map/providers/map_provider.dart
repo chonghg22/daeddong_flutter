@@ -1,7 +1,29 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:daeddong/data/models/toilet_model.dart';
 import 'package:daeddong/data/repositories/toilet_repository.dart';
+
+/// 네트워크(오프라인·시간 초과) 오류일 때 [MapState.error] 앞에 붙는 접두어.
+const String kNetworkErrorPrefix = 'network:';
+
+/// 화장실 목록 요청 시간 제한.
+const Duration kToiletRequestTimeout = Duration(seconds: 15);
+
+/// 오프라인·DNS 실패·시간 초과 등 네트워크 문제인지 추정한다.
+@visibleForTesting
+bool isNetworkError(Object e) {
+  if (e is TimeoutException) return true;
+  final msg = e.toString().toLowerCase();
+  return msg.contains('socketexception') ||
+      msg.contains('failed host lookup') ||
+      msg.contains('network is unreachable') ||
+      msg.contains('connection refused') ||
+      msg.contains('connection closed') ||
+      msg.contains('clientexception') ||
+      msg.contains('handshakeexception');
+}
 
 // ────────────────────── FilterState ────────────────────────────────
 
@@ -103,14 +125,17 @@ class MapNotifier extends StateNotifier<MapState> {
 
   MapNotifier(this._repository) : super(const MapState());
 
+  /// 마지막 요청 번호. 늦게 도착한 이전 요청 결과는 버린다.
+  int _requestSeq = 0;
+
   Future<void> loadToilets(double lat, double lng, double distance) async {
+    final seq = ++_requestSeq;
     state = state.copyWith(isLoading: true, clearError: true);
     try {
-      final list = await _repository.getToiletList(
-        latitude: lat,
-        longitude: lng,
-        distance: distance,
-      );
+      final list = await _repository
+          .getToiletList(latitude: lat, longitude: lng, distance: distance)
+          .timeout(kToiletRequestTimeout);
+      if (!mounted || seq != _requestSeq) return;
       final filtered = _applyFilterToList(list, state.filterState);
       state = state.copyWith(
         toiletList: list,
@@ -119,7 +144,10 @@ class MapNotifier extends StateNotifier<MapState> {
       );
     } catch (e) {
       debugPrint('[MapProvider] loadToilets 오류: $e');
-      state = state.copyWith(isLoading: false, error: e.toString());
+      if (!mounted || seq != _requestSeq) return;
+      final message =
+          isNetworkError(e) ? '$kNetworkErrorPrefix $e' : e.toString();
+      state = state.copyWith(isLoading: false, error: message);
     }
   }
 

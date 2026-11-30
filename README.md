@@ -79,10 +79,16 @@ lib/
 
 ## Android 설정
 
+**빌드 환경 (2026-11 기준)**
+- Flutter 3.50 이상(stable), JDK 17 이상
+- Gradle 9.5.0, AGP 9.3.1, Kotlin 2.4.20 (Flutter 3.50 은 Gradle 9.3.1 미만이면 빌드 거부)
+- compileSdk/targetSdk 36, minSdk 24 (Flutter 기본값), NDK r28 (16KB 페이지 정렬)
+
 **android/app/build.gradle.kts**
 - namespace: `kr.co.daeddong`
 - compileSdk: flutter 기본값
 - Java/Kotlin: VERSION_17
+- 크래시 확인: Play Console > Android vitals (별도 크래시 수집 SDK 없음)
 - 서명: `android/key.properties` (gitignore 대상)
 - flavor dimension: `app`
 
