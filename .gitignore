@@ -60,3 +60,6 @@ supabase/.temp/
 
 # Temporary raster previews
 marketing/playstore/exports/**/*.svg.png
+
+# Firebase 설정 (오너 제공, 커밋하지 않음 — docs/firebase-crashlytics.md)
+google-services.json

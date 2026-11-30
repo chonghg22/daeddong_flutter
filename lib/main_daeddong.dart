@@ -7,10 +7,13 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:daeddong/core/constants/app_constants.dart';
 import 'package:daeddong/core/router/app_router.dart';
 import 'package:daeddong/core/services/review_prompt_service.dart';
+import 'package:daeddong/core/services/crash_reporting.dart';
 import 'package:daeddong/core/theme/app_theme.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // 가장 먼저: 이후 초기화 실패도 Crashlytics 에 남도록.
+  await CrashReporting.init();
   await dotenv.load();
   await Supabase.initialize(
     url: AppConstants.supabaseUrl,
