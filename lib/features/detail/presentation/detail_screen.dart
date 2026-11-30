@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -7,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:go_router/go_router.dart';
 
 import 'package:daeddong/data/models/toilet_model.dart';
+import 'package:daeddong/core/services/review_prompt_service.dart';
 import 'package:daeddong/features/detail/providers/detail_provider.dart';
 import 'package:daeddong/features/favorites/providers/favorites_provider.dart';
 
@@ -64,12 +66,19 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
 
   // ─────────────────────── 즐겨찾기 토글 ───────────────────────────
 
-  void _toggleFavorite(ToiletModel toilet) {
+  Future<void> _toggleFavorite(ToiletModel toilet) async {
     final notifier = ref.read(favoritesProvider.notifier);
     if (notifier.isFavorite(toilet.seq)) {
-      notifier.removeFavorite(toilet.seq!);
+      await notifier.removeFavorite(toilet.seq!);
     } else {
-      notifier.addFavorite(toilet);
+      await notifier.addFavorite(toilet);
+      unawaited(
+        ref
+            .read(reviewPromptServiceProvider)
+            .recordSuccessfulCoreActionAndMaybeRequest(
+              ReviewTrigger.favoriteAdded,
+            ),
+      );
     }
   }
 
@@ -85,14 +94,14 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
           TextButton(
             onPressed: () {
               Navigator.pop(ctx);
-              _launchKakaoMap(toilet);
+              unawaited(_launchKakaoMap(toilet));
             },
             child: const Text('카카오맵'),
           ),
           TextButton(
             onPressed: () {
               Navigator.pop(ctx);
-              _launchNaverMap(toilet);
+              unawaited(_launchNaverMap(toilet));
             },
             child: const Text('네이버맵'),
           ),
@@ -105,13 +114,18 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
     final appUrl = Uri.parse(
       'kakaomap://route?ep=${toilet.latitude},${toilet.longitude}&by=FOOT',
     );
-    if (!await launchUrl(appUrl)) {
-      final storeUrl = Platform.isIOS
-          ? Uri.parse('https://apps.apple.com/app/id304608425')
-          : Uri.parse(
-              'https://play.google.com/store/apps/details?id=net.daum.android.map');
-      await launchUrl(storeUrl, mode: LaunchMode.externalApplication);
+    final launched = await launchUrl(appUrl);
+    if (launched) {
+      _recordNavigationSuccess();
+      return;
     }
+
+    final storeUrl = Platform.isIOS
+        ? Uri.parse('https://apps.apple.com/app/id304608425')
+        : Uri.parse(
+            'https://play.google.com/store/apps/details?id=net.daum.android.map',
+          );
+    await launchUrl(storeUrl, mode: LaunchMode.externalApplication);
   }
 
   Future<void> _launchNaverMap(ToiletModel toilet) async {
@@ -119,13 +133,26 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
     final appUrl = Uri.parse(
       'nmap://navigation?dlat=${toilet.latitude}&dlng=${toilet.longitude}&dname=$name&appname=kr.co.daeddong',
     );
-    if (!await launchUrl(appUrl)) {
-      final storeUrl = Platform.isIOS
-          ? Uri.parse('https://apps.apple.com/app/id311867728')
-          : Uri.parse(
-              'https://play.google.com/store/apps/details?id=com.nhn.android.nmap');
-      await launchUrl(storeUrl, mode: LaunchMode.externalApplication);
+    final launched = await launchUrl(appUrl);
+    if (launched) {
+      _recordNavigationSuccess();
+      return;
     }
+
+    final storeUrl = Platform.isIOS
+        ? Uri.parse('https://apps.apple.com/app/id311867728')
+        : Uri.parse(
+            'https://play.google.com/store/apps/details?id=com.nhn.android.nmap',
+          );
+    await launchUrl(storeUrl, mode: LaunchMode.externalApplication);
+  }
+
+  void _recordNavigationSuccess() {
+    unawaited(
+      ref
+          .read(reviewPromptServiceProvider)
+          .recordSuccessfulCoreActionAndMaybeRequest(ReviewTrigger.navigation),
+    );
   }
 
   // ────────────────────────────── UI ───────────────────────────────
@@ -151,7 +178,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
                 isFavorite ? Icons.favorite : Icons.favorite_border,
                 color: isFavorite ? Colors.red : null,
               ),
-              onPressed: () => _toggleFavorite(state.toilet!),
+              onPressed: () => unawaited(_toggleFavorite(state.toilet!)),
             ),
         ],
       ),
@@ -174,8 +201,9 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
             const Text('데이터를 불러오지 못했어요.', style: TextStyle(fontSize: 15)),
             const SizedBox(height: 16),
             ElevatedButton.icon(
-              onPressed: () =>
-                  ref.read(detailProvider.notifier).loadToiletDetail(widget.seq),
+              onPressed: () => ref
+                  .read(detailProvider.notifier)
+                  .loadToiletDetail(widget.seq),
               icon: const Icon(Icons.refresh),
               label: const Text('재시도'),
             ),
@@ -300,16 +328,17 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
           Center(
             child: TextButton.icon(
               onPressed: () {
-                final name =
-                    Uri.encodeComponent(toilet.name ?? '');
+                final name = Uri.encodeComponent(toilet.name ?? '');
                 context.push('/report/${toilet.seq}?name=$name');
               },
-              icon: Icon(Icons.flag_outlined,
-                  size: 16, color: Colors.grey.shade500),
+              icon: Icon(
+                Icons.flag_outlined,
+                size: 16,
+                color: Colors.grey.shade500,
+              ),
               label: Text(
                 '정보 오류 신고',
-                style: TextStyle(
-                    fontSize: 13, color: Colors.grey.shade500),
+                style: TextStyle(fontSize: 13, color: Colors.grey.shade500),
               ),
             ),
           ),
@@ -431,9 +460,7 @@ class _InfoRow extends StatelessWidget {
               style: TextStyle(fontSize: 13, color: Colors.grey.shade500),
             ),
           ),
-          Expanded(
-            child: Text(value, style: const TextStyle(fontSize: 13)),
-          ),
+          Expanded(child: Text(value, style: const TextStyle(fontSize: 13))),
         ],
       ),
     );

@@ -130,4 +130,21 @@ lib/
 | `shared_preferences` | 로컬 저장 (즐겨찾기 등) |
 | `google_mobile_ads` | AdMob 배너 |
 | `url_launcher` | 외부 앱 연결 (지도 앱 등) |
+| `in_app_review` | Google Play In-App Review |
 | `flutter_launcher_icons` | 앱 아이콘 생성 (flavor별) |
+
+---
+
+## Google Play In-App Review
+
+리뷰 요청은 앱 실행 직후나 별도 버튼에서 직접 호출하지 않는다. 상세/지도 화면에서 길 안내가 외부 지도 앱 또는 웹 지도로 성공적으로 열린 직후, 또는 즐겨찾기를 새로 추가한 직후에만 `ReviewPromptService`가 게이팅 조건을 확인한다.
+
+게이팅/쿨다운 정책은 `lib/core/services/review_prompt_service.dart`의 `ReviewPromptConfig`에서 조정한다.
+
+- 설치 후 3일 이상
+- 앱 실행 누적 3회 이상
+- 길 안내 또는 즐겨찾기 추가 1회 이상
+- 요청 시도 후 90일 쿨다운
+- 평생 최대 3회 시도
+
+Google Play가 자체 쿼터로 표시 빈도를 제한하므로 조건을 만족해도 다이얼로그가 항상 표시되지는 않는다. 디버그 빌드에서는 실제 다이얼로그가 안 뜰 수 있으므로 게이팅 로직은 단위 테스트로 검증하고, 실제 표시 동작은 Internal App Sharing 또는 내부 테스트 트랙에서 확인한다. 명시적인 "평점 남기기" 버튼이 필요하면 In-App Review가 아니라 `market://details?id=kr.co.daeddong` 스토어 딥링크로 별도 구현한다.
