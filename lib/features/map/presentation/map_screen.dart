@@ -599,6 +599,9 @@ class _MapScreenState extends ConsumerState<MapScreen> {
               _mapController = controller;
               // 지도가 준비되기 전에 받은 목록이 있으면 반영.
               _updateMarkers(ref.read(mapProvider).filteredToiletList);
+              // 첫 onCameraIdle 이 컨트롤러 준비 전에 와서 무시되면, 위치 권한을
+              // 거부한 사용자는 지도를 움직이기 전까지 마커가 없다. 여기서 첫 로드를 보장한다.
+              if (!_mapReady) unawaited(_onCameraIdle());
             },
             onCameraChange: _onCameraChange,
             onCameraIdle: _onCameraIdle,
