@@ -140,7 +140,10 @@ class UmamiClient {
       headers.forEach((k, v) {
         if (k != 'User-Agent') req.headers.set(k, v);
       });
-      req.add(utf8.encode(body));
+      final bytes = utf8.encode(body);
+      // chunked 대신 길이를 명시(프록시·일부 서버 호환).
+      req.contentLength = bytes.length;
+      req.add(bytes);
       final res = await req.close().timeout(const Duration(seconds: 8));
       await res.drain<void>();
       return res.statusCode >= 200 && res.statusCode < 300;
