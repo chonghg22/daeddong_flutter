@@ -9,6 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'package:daeddong/core/constants/app_constants.dart';
 import 'package:daeddong/core/services/review_prompt_service.dart';
+import 'package:daeddong/core/analytics/analytics.dart';
 import 'package:daeddong/core/utils/safe_launch.dart';
 import 'package:daeddong/core/widgets/admob_banner_widget.dart';
 import 'package:daeddong/data/models/toilet_model.dart';
@@ -100,12 +101,17 @@ class _MapScreenState extends ConsumerState<MapScreen> {
 
     // 이미 허용된 경우 바로 위치 이동
     if (current.isGranted) {
+      Analytics.instance.locationPermission('granted', step: 'already');
       await _moveToCurrentLocation();
       return;
     }
 
     // 영구 거부된 경우 설정 다이얼로그
     if (current.isPermanentlyDenied) {
+      Analytics.instance.locationPermission(
+        'permanently_denied',
+        step: 'already',
+      );
       if (mounted) {
         setState(() => _locationDenied = true);
         _showOpenSettingsDialog();
@@ -115,9 +121,20 @@ class _MapScreenState extends ConsumerState<MapScreen> {
 
     // 아직 미결정(denied)인 경우 안내 팝업 → 시스템 팝업
     final confirmed = await _showLocationGuideDialog();
+    if (!confirmed) {
+      Analytics.instance.locationPermission('denied', step: 'guide_cancelled');
+    }
     if (!confirmed || !mounted) return;
 
     final status = await Permission.location.request();
+    Analytics.instance.locationPermission(
+      status.isGranted
+          ? 'granted'
+          : status.isPermanentlyDenied
+          ? 'permanently_denied'
+          : 'denied',
+      step: 'requested',
+    );
 
     if (status.isGranted) {
       await _moveToCurrentLocation();
@@ -324,7 +341,10 @@ class _MapScreenState extends ConsumerState<MapScreen> {
         // 탭 시점의 최신 데이터를 쓴다(같은 id 의 정보가 갱신될 수 있음).
         marker.setOnTapListener((_) {
           final current = _markerToilets[id];
-          if (current != null && mounted) _showToiletBottomSheet(current);
+          if (current != null && mounted) {
+            Analytics.instance.markerTap();
+            _showToiletBottomSheet(current);
+          }
         });
         markers.add(marker);
       }
@@ -388,6 +408,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
   }
 
   Future<void> _launchNaverMap(ToiletModel toilet) async {
+    Analytics.instance.directions('naver');
     final name = Uri.encodeComponent(toilet.name ?? '화장실');
     final appUrl = Uri.parse(
       'nmap://route/public?dlat=${toilet.latitude}&dlng=${toilet.longitude}&dname=$name&appname=kr.co.daeddong',
@@ -413,6 +434,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
   }
 
   Future<void> _launchKakaoMap(ToiletModel toilet) async {
+    Analytics.instance.directions('kakao');
     final appUrl = Uri.parse(
       'kakaomap://look?p=${toilet.latitude},${toilet.longitude}',
     );
