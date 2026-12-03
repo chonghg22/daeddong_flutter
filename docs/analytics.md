@@ -4,7 +4,7 @@
 - 사이트: "대똥여지도 앱" (domain `kr.co.daeddong`), website id `16569683-f051-40d3-845b-ebbbf2865569`
 - 설정: 빌드에 쓰는 루트 `.env`의 `UMAMI_HOST`, `UMAMI_WEBSITE_ID`. 둘 중 하나라도 비면 전송하지 않는다.
 - 코드: `lib/core/analytics/umami_client.dart`(전송), `lib/core/analytics/analytics.dart`(이벤트·재방문 계산)
-- 전송: `POST /api/send` (type `event`). 실패는 무시, 메모리 큐 최대 20개·이벤트당 3회 시도, UI 비차단.
+- 전송: `POST /api/send` (type `event`). 실패는 무시, 메모리 큐 최대 20개·기본 이벤트당 최대 3회 시도, UI 비차단.
 
 ## 보내는 것
 
@@ -17,9 +17,12 @@
 | marker_tap | 지도 마커 탭 | 없음 |
 | detail_view | 상세 화면 열림 | 없음 |
 | directions | 길 안내 앱 선택 | `app` naver/kakao |
-| favorite_add / favorite_remove | 즐겨찾기 추가/삭제 | 없음 |
+| favorite_add / favorite_remove | 공용 화장실 즐겨찾기 추가/삭제 | 없음 |
+| my_toilet_add / my_toilet_delete | 내 화장실 추가·삭제 로컬 쓰기 성공 후 각각 1회 | 없음 |
 
-모든 요청의 공통 필드: `website`(사이트 id), `hostname`=`app.daeddong`, `url`=`/app`, `name`, `id`(설치마다 만든 무작위 UUID — Umami 세션·재방문 묶음용).
+기존 이벤트 요청의 공통 필드: `website`(사이트 id), `hostname`=`app.daeddong`, `url`=`/app`, `name`, `id`(설치마다 만든 무작위 UUID — Umami 세션·재방문 묶음용).
+내 화장실 이벤트 두 개는 설치별 `id`도 생략하고 전송은 최대 1회 시도한다. 이름·좌표·검색어·메모(출입문 비밀번호 포함)·내 화장실 식별자는 전달하지 않는다. 수정, 조회, 취소, 실패나 이미 처리한 요청은 기록하지 않는다. 네트워크 실패나 앱 종료에 따라 측정이 빠질 수 있다.
+
 User-Agent는 `Mozilla/5.0 (Linux; Android) DaeddongApp` 고정.
 
 ## 보내지 않는 것

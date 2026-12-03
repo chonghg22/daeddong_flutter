@@ -7,8 +7,11 @@ import 'package:flutter/foundation.dart';
 /// Umami 이벤트 전송 함수. 성공(2xx)이면 true.
 ///
 /// 테스트에서 실제 네트워크 대신 끼워 넣기 위해 분리했다.
-typedef UmamiSender =
-    Future<bool> Function(Uri url, String body, Map<String, String> headers);
+typedef UmamiSender = Future<bool> Function(
+  Uri url,
+  String body,
+  Map<String, String> headers,
+);
 
 /// Umami 연결 설정. [host]·[websiteId] 중 하나라도 비면 전송하지 않는다.
 class UmamiConfig {
@@ -71,10 +74,26 @@ class UmamiClient {
   int get queueLength => _queue.length;
 
   /// 이벤트를 큐에 넣고 백그라운드로 전송한다. 절대 throw 하지 않는다.
-  void track(String name, [Map<String, Object>? data]) {
+  void track(String name, [Map<String, Object>? data]) =>
+      _enqueue(name, data, includeSession: true, attempts: maxAttempts);
+
+  void trackWithoutSession(String name) =>
+      _enqueue(name, null, includeSession: false, attempts: 1);
+
+  void _enqueue(
+    String name,
+    Map<String, Object>? data, {
+    required bool includeSession,
+    required int attempts,
+  }) {
     if (!isEnabled) return;
     try {
-      _queue.add(_Pending(buildBody(name, data)));
+      _queue.add(
+        _Pending(
+          buildBody(name, data, includeSession: includeSession),
+          attempts,
+        ),
+      );
       while (_queue.length > maxQueue) {
         _queue.removeAt(0);
       }
@@ -106,7 +125,7 @@ class UmamiClient {
         continue;
       }
       item.attempts += 1;
-      if (item.attempts >= maxAttempts) _queue.remove(item);
+      if (item.attempts >= item.maxAttempts) _queue.remove(item);
       // 실패하면(대개 오프라인) 이번엔 멈추고 다음 track 때 다시 시도.
       return;
     }
@@ -114,13 +133,17 @@ class UmamiClient {
 
   /// Umami 요청 본문. 이 밖의 값은 보내지 않는다.
   @visibleForTesting
-  String buildBody(String name, Map<String, Object>? data) {
+  String buildBody(
+    String name,
+    Map<String, Object>? data, {
+    bool includeSession = true,
+  }) {
     final payload = <String, Object>{
       'website': config.websiteId.trim(),
       'hostname': config.hostname,
       'url': config.url,
       'name': name,
-      'id': sessionId,
+      if (includeSession) 'id': sessionId,
     };
     if (data != null && data.isNotEmpty) payload['data'] = data;
     return jsonEncode({'type': 'event', 'payload': payload});
@@ -156,8 +179,9 @@ class UmamiClient {
 }
 
 class _Pending {
-  _Pending(this.body);
+  _Pending(this.body, this.maxAttempts);
 
   final String body;
+  final int maxAttempts;
   int attempts = 0;
 }

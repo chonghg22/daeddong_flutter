@@ -187,6 +187,10 @@ class Analytics {
 
   void favoriteRemove() => _track('favorite_remove');
 
+  void myToiletAdd() => _client?.trackWithoutSession('my_toilet_add');
+
+  void myToiletDelete() => _client?.trackWithoutSession('my_toilet_delete');
+
   void _track(String name, [Map<String, Object>? data]) {
     try {
       _client?.track(name, data);
