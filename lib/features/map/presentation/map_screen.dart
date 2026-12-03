@@ -1,5 +1,5 @@
 import 'dart:async';
-
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_naver_map/flutter_naver_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -69,7 +69,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _handleLocationPermission();
+      if (mounted) unawaited(_handleLocationPermission());
     });
     _filteredListSubscription = ref.listenManual(
       mapProvider.select((s) => s.filteredToiletList),
@@ -109,6 +109,8 @@ class _MapScreenState extends ConsumerState<MapScreen> {
 
   @override
   void dispose() {
+    _mapController = null;
+    _pendingMarkers = null;
     _loadDebounce?.cancel();
     _filteredListSubscription?.close();
     _errorSubscription?.close();
@@ -120,6 +122,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
 
   Future<void> _handleLocationPermission() async {
     final current = await Permission.location.status;
+    if (!mounted) return;
 
     // 이미 허용된 경우 바로 위치 이동
     if (current.isGranted) {
@@ -283,8 +286,12 @@ class _MapScreenState extends ConsumerState<MapScreen> {
   Future<void> _onCameraIdle() async {
     final ticket = _publicLoads.ticket;
     if (ticket == null) return;
-    final cameraPosition = await _mapController?.getCameraPosition();
-    if (cameraPosition == null || !mounted || !_publicLoads.allows(ticket)) {
+    final controller = _mapController;
+    if (controller == null) return;
+    final cameraPosition = await controller.getCameraPosition();
+    if (!mounted ||
+        _mapController != controller ||
+        !_publicLoads.allows(ticket)) {
       return;
     }
 
@@ -410,23 +417,19 @@ class _MapScreenState extends ConsumerState<MapScreen> {
   /// (예전: 매번 clearOverlays + 전체 addOverlayAll → 도심 줌아웃에서 ANR)
   Future<void> _updateMarkers(List<ToiletModel> toilets) async {
     if (_mapController == null) return;
-    if (_isUpdatingMarkers) {
-      // 진행 중이면 버리지 않고 마지막 목록만 기억해 뒀다가 이어서 반영.
-      _pendingMarkers = toilets;
-      return;
-    }
+    _pendingMarkers = toilets;
+    if (_isUpdatingMarkers) return;
     _isUpdatingMarkers = true;
     try {
-      var next = toilets;
-      while (true) {
-        await _applyMarkers(next);
-        final pending = _pendingMarkers;
-        if (pending == null || !mounted) break;
+      while (_mapController != null && _pendingMarkers != null) {
+        final next = _pendingMarkers!;
         _pendingMarkers = null;
-        next = pending;
+        try {
+          await _applyMarkers(next);
+        } catch (e, st) {
+          debugPrint('[MapScreen] _updateMarkers 오류: $e\n$st');
+        }
       }
-    } catch (e, st) {
-      debugPrint('[MapScreen] _updateMarkers 오류: $e\n$st');
     } finally {
       _isUpdatingMarkers = false;
     }
@@ -442,20 +445,20 @@ class _MapScreenState extends ConsumerState<MapScreen> {
       centerLng: _currentCameraPosition.longitude,
     );
     final diff = diffMarkers(_markerToilets, targets);
-    if (diff.isEmpty) return;
 
     if (diff.clearAll) {
       await controller.clearOverlays(type: NOverlayType.clusterableMarker);
+      if (_mapController != controller) return;
       _markerToilets.clear();
     } else {
       for (final id in diff.toRemove) {
         await controller.deleteOverlay(
           NOverlayInfo(type: NOverlayType.clusterableMarker, id: id),
         );
+        if (_mapController != controller) return;
         _markerToilets.remove(id);
       }
     }
-    if (!mounted || _mapController == null) return;
 
     if (diff.toAdd.isNotEmpty) {
       final markers = <NClusterableMarker>{};
@@ -476,6 +479,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
         markers.add(marker);
       }
       await controller.addOverlayAll(markers);
+      if (_mapController != controller) return;
     }
     // 유지되는 마커의 정보도 최신으로 교체.
     _markerToilets
@@ -740,7 +744,12 @@ class _MapScreenState extends ConsumerState<MapScreen> {
               ),
               locationButtonEnable: true,
             ),
-            clusterOptions: const NaverMapClusteringOptions(),
+            // Avoid the assertion reproduced during Android cluster transitions.
+            clusterOptions: defaultTargetPlatform == TargetPlatform.android
+                ? const NaverMapClusteringOptions(
+                    animationDuration: Duration.zero,
+                  )
+                : const NaverMapClusteringOptions(),
             onMapReady: (controller) {
               if (!mounted) return;
               _mapController = controller;
