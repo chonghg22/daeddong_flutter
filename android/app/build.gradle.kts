@@ -62,6 +62,10 @@ android {
             signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = true
             isShrinkResources = true
+            optimization.keepRules {
+                // The rules in naver-map-sdk.keep replace the rules for this SDK version.
+                ignoreFrom("com.naver.maps:map-sdk:3.23.0")
+            }
         }
     }
 }
