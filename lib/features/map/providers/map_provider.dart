@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:daeddong/core/analytics/analytics.dart';
 import 'package:daeddong/data/models/toilet_model.dart';
 import 'package:daeddong/data/repositories/toilet_repository.dart';
 
@@ -111,8 +112,9 @@ class MapState {
       filteredToiletList: filteredToiletList ?? this.filteredToiletList,
       isLoading: isLoading ?? this.isLoading,
       error: clearError ? null : (error ?? this.error),
-      selectedToilet:
-          clearSelectedToilet ? null : (selectedToilet ?? this.selectedToilet),
+      selectedToilet: clearSelectedToilet
+          ? null
+          : (selectedToilet ?? this.selectedToilet),
       filterState: filterState ?? this.filterState,
     );
   }
@@ -142,12 +144,18 @@ class MapNotifier extends StateNotifier<MapState> {
         filteredToiletList: filtered,
         isLoading: false,
       );
+      Analytics.instance.mapFirstLoad(success: true, toiletCount: list.length);
     } catch (e) {
       debugPrint('[MapProvider] loadToilets 오류: $e');
       if (!mounted || seq != _requestSeq) return;
-      final message =
-          isNetworkError(e) ? '$kNetworkErrorPrefix $e' : e.toString();
+      final message = isNetworkError(e)
+          ? '$kNetworkErrorPrefix $e'
+          : e.toString();
       state = state.copyWith(isLoading: false, error: message);
+      Analytics.instance.mapFirstLoad(
+        success: false,
+        networkError: isNetworkError(e),
+      );
     }
   }
 
@@ -170,7 +178,9 @@ class MapNotifier extends StateNotifier<MapState> {
   // ──────────────── 필터 적용 로직 ────────────────────────────────
 
   List<ToiletModel> _applyFilterToList(
-      List<ToiletModel> list, FilterState filter) {
+    List<ToiletModel> list,
+    FilterState filter,
+  ) {
     if (!filter.hasAnyFilter) return list;
     return list.where((t) {
       if (filter.isAlwaysOpen && !_isAlwaysOpen(t)) return false;

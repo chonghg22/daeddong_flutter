@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_naver_map/flutter_naver_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -9,12 +10,19 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'package:daeddong/core/constants/app_constants.dart';
 import 'package:daeddong/core/services/review_prompt_service.dart';
+import 'package:daeddong/core/analytics/analytics.dart';
 import 'package:daeddong/core/utils/safe_launch.dart';
 import 'package:daeddong/core/widgets/admob_banner_widget.dart';
 import 'package:daeddong/data/models/toilet_model.dart';
 import 'package:daeddong/features/favorites/providers/favorites_provider.dart';
 import 'package:daeddong/features/map/presentation/marker_diff.dart';
 import 'package:daeddong/features/map/providers/map_provider.dart';
+import 'package:daeddong/features/map/presentation/public_map_load_gate.dart';
+import 'package:daeddong/features/my_toilets/my_toilet.dart';
+import 'package:daeddong/features/my_toilets/my_toilet_detail.dart';
+import 'package:daeddong/features/my_toilets/my_toilet_editor.dart';
+import 'package:daeddong/features/my_toilets/my_toilet_map.dart';
+import 'package:daeddong/features/my_toilets/my_toilets_store.dart';
 
 // 필터 칩 바 높이 (포지셔닝 계산에 사용)
 const double _kFilterBarHeight = 52.0;
@@ -49,12 +57,19 @@ class _MapScreenState extends ConsumerState<MapScreen> {
   List<ToiletModel>? _pendingMarkers;
 
   Timer? _loadDebounce;
+  final _publicLoads = PublicMapLoadGate();
+  ProviderSubscription<AsyncValue<List<MyToilet>>>? _myToiletsSubscription;
+  final _personalMarkers = <String, NMarker>{};
+  List<MyToilet>? _pendingPersonalMarkers;
+  bool _updatingPersonalMarkers = false;
+  NOverlayImage? _personalPinImage;
+  int _nextPersonalMarker = 0;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _handleLocationPermission();
+      if (mounted) unawaited(_handleLocationPermission());
     });
     _filteredListSubscription = ref.listenManual(
       mapProvider.select((s) => s.filteredToiletList),
@@ -74,22 +89,32 @@ class _MapScreenState extends ConsumerState<MapScreen> {
         }
       },
     );
-    _errorSubscription = ref.listenManual(
-      mapProvider.select((s) => s.error),
-      (_, error) {
-        if (!mounted) return;
-        if (error != null && error.startsWith(kNetworkErrorPrefix)) {
-          _showNetworkErrorSnackBar();
-        }
-      },
-    );
+    _myToiletsSubscription = ref.listenManual(myToiletsProvider, (
+      previous,
+      next,
+    ) {
+      final places = next.valueOrNull;
+      if (places != null) unawaited(_updateMyToiletMarkers(places));
+    });
+    _errorSubscription = ref.listenManual(mapProvider.select((s) => s.error), (
+      _,
+      error,
+    ) {
+      if (!mounted) return;
+      if (error != null && error.startsWith(kNetworkErrorPrefix)) {
+        _showNetworkErrorSnackBar();
+      }
+    });
   }
 
   @override
   void dispose() {
+    _mapController = null;
+    _pendingMarkers = null;
     _loadDebounce?.cancel();
     _filteredListSubscription?.close();
     _errorSubscription?.close();
+    _myToiletsSubscription?.close();
     super.dispose();
   }
 
@@ -97,15 +122,21 @@ class _MapScreenState extends ConsumerState<MapScreen> {
 
   Future<void> _handleLocationPermission() async {
     final current = await Permission.location.status;
+    if (!mounted) return;
 
     // 이미 허용된 경우 바로 위치 이동
     if (current.isGranted) {
+      Analytics.instance.locationPermission('granted', step: 'already');
       await _moveToCurrentLocation();
       return;
     }
 
     // 영구 거부된 경우 설정 다이얼로그
     if (current.isPermanentlyDenied) {
+      Analytics.instance.locationPermission(
+        'permanently_denied',
+        step: 'already',
+      );
       if (mounted) {
         setState(() => _locationDenied = true);
         _showOpenSettingsDialog();
@@ -115,9 +146,20 @@ class _MapScreenState extends ConsumerState<MapScreen> {
 
     // 아직 미결정(denied)인 경우 안내 팝업 → 시스템 팝업
     final confirmed = await _showLocationGuideDialog();
+    if (!confirmed) {
+      Analytics.instance.locationPermission('denied', step: 'guide_cancelled');
+    }
     if (!confirmed || !mounted) return;
 
     final status = await Permission.location.request();
+    Analytics.instance.locationPermission(
+      status.isGranted
+          ? 'granted'
+          : status.isPermanentlyDenied
+          ? 'permanently_denied'
+          : 'denied',
+      step: 'requested',
+    );
 
     if (status.isGranted) {
       await _moveToCurrentLocation();
@@ -192,8 +234,10 @@ class _MapScreenState extends ConsumerState<MapScreen> {
       }
 
       // 1) 마지막 위치로 먼저 이동(즉시). 2) 현재 위치는 시간 제한을 둔다.
-      final last = await Geolocator.getLastKnownPosition()
-          .timeout(const Duration(seconds: 2), onTimeout: () => null);
+      final last = await Geolocator.getLastKnownPosition().timeout(
+        const Duration(seconds: 2),
+        onTimeout: () => null,
+      );
       if (last != null) await _moveCamera(last.latitude, last.longitude);
 
       final position = await Geolocator.getCurrentPosition(
@@ -213,7 +257,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
   }
 
   Future<void> _moveCamera(double lat, double lng) async {
-    if (!mounted) return;
+    if (!mounted || _publicLoads.ticket == null) return;
     final latLng = NLatLng(lat, lng);
     _currentCameraPosition = latLng;
     await _mapController?.updateCamera(
@@ -230,6 +274,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
   }
 
   void _loadToilets(NLatLng position, double zoom) {
+    if (_publicLoads.ticket == null) return;
     final distance = _getDistanceByZoom(zoom);
     ref
         .read(mapProvider.notifier)
@@ -238,11 +283,17 @@ class _MapScreenState extends ConsumerState<MapScreen> {
 
   // ──────────────────────── 카메라 이벤트 ───────────────────────────
 
-  void _onCameraChange(NCameraUpdateReason reason, bool isAnimated) {}
-
   Future<void> _onCameraIdle() async {
-    final cameraPosition = await _mapController?.getCameraPosition();
-    if (cameraPosition == null) return;
+    final ticket = _publicLoads.ticket;
+    if (ticket == null) return;
+    final controller = _mapController;
+    if (controller == null) return;
+    final cameraPosition = await controller.getCameraPosition();
+    if (!mounted ||
+        _mapController != controller ||
+        !_publicLoads.allows(ticket)) {
+      return;
+    }
 
     _currentCameraPosition = cameraPosition.target;
     _currentZoom = cameraPosition.zoom;
@@ -256,33 +307,129 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     // 500ms debounce: 지도 이동이 끝나면 자동 로드
     _loadDebounce?.cancel();
     _loadDebounce = Timer(const Duration(milliseconds: 500), () {
-      if (mounted) _loadToilets(_currentCameraPosition, _currentZoom);
+      if (mounted && _publicLoads.allows(ticket)) {
+        _loadToilets(_currentCameraPosition, _currentZoom);
+      }
     });
   }
 
   // ────────────────────────── 마커 처리 ────────────────────────────
 
+  Future<void> _withPrivateMapFlow(Future<void> Function() operation) async {
+    if (!_publicLoads.pause()) return;
+    _loadDebounce?.cancel();
+    try {
+      await operation();
+    } finally {
+      _publicLoads.resume();
+      if (mounted && !_mapReady) unawaited(_onCameraIdle());
+    }
+  }
+
+  Future<void> _createMyToilet([
+    NLatLng? pressedPosition,
+  ]) => _withPrivateMapFlow(() async {
+    final controller = _mapController;
+    if (controller == null) return;
+    try {
+      final camera = await controller.getCameraPosition();
+      if (!mounted) return;
+      final selected = await chooseMyToiletPosition(
+        context,
+        pressedPosition ?? camera.target,
+        camera.zoom,
+      );
+      if (selected == null || !mounted) return;
+      final saved = await editMyToilet(
+        context,
+        position: selected,
+        zoom: camera.zoom,
+      );
+      if (saved == null || !mounted) return;
+
+      _showSnackBar('내 화장실에 저장했어요');
+      final bounds = await controller.getContentBounds(withPadding: true);
+      if (mounted && !bounds.containsPoint(saved.position)) {
+        // A distinct map view follows the private pin. The public camera never moves to it.
+        await showSavedMyToiletOnMap(context, saved);
+      }
+    } catch (_) {
+      _showSnackBar('지도를 열지 못했어요. 다시 시도해 주세요.');
+    }
+  });
+
+  Future<void> _updateMyToiletMarkers(List<MyToilet> places) async {
+    _pendingPersonalMarkers = places;
+    final controller = _mapController;
+    if (_updatingPersonalMarkers || controller == null) return;
+    _updatingPersonalMarkers = true;
+    try {
+      while (mounted && _pendingPersonalMarkers != null) {
+        final targets = {
+          for (final place in _pendingPersonalMarkers!) place.id: place,
+        };
+        _pendingPersonalMarkers = null;
+        for (final id in _personalMarkers.keys.toList()) {
+          final installed = _personalMarkers[id]!;
+          final target = targets[id];
+          if (target != null && installed.position == target.position) continue;
+          await controller.deleteOverlay(installed.info);
+          _personalMarkers.remove(id);
+        }
+        for (final place in targets.values) {
+          if (!mounted) return;
+          if (_personalMarkers.containsKey(place.id)) continue;
+          final image = _personalPinImage ??= await myToiletPinImage(context);
+          if (!mounted) return;
+          final marker = myToiletMarker(
+            place,
+            image,
+            'personal-${_nextPersonalMarker++}',
+          );
+          final id = place.id;
+          marker.setOnTapListener((_) {
+            if (!mounted) return;
+            final current = ref
+                .read(myToiletsProvider)
+                .valueOrNull
+                ?.where((entry) => entry.id == id)
+                .firstOrNull;
+            if (current != null) {
+              unawaited(
+                _withPrivateMapFlow(
+                  () => openMyToiletPreview(context, current),
+                ),
+              );
+            }
+          });
+          await controller.addOverlay(marker);
+          _personalMarkers[id] = marker;
+        }
+      }
+    } catch (_) {
+      if (mounted) _showSnackBar('개인 핀을 표시하지 못했어요.');
+    } finally {
+      _updatingPersonalMarkers = false;
+    }
+  }
+
   /// 화면 중심 기준 가까운 [kMaxMarkers] 개만, 바뀐 마커만 지도에 반영한다.
   /// (예전: 매번 clearOverlays + 전체 addOverlayAll → 도심 줌아웃에서 ANR)
   Future<void> _updateMarkers(List<ToiletModel> toilets) async {
     if (_mapController == null) return;
-    if (_isUpdatingMarkers) {
-      // 진행 중이면 버리지 않고 마지막 목록만 기억해 뒀다가 이어서 반영.
-      _pendingMarkers = toilets;
-      return;
-    }
+    _pendingMarkers = toilets;
+    if (_isUpdatingMarkers) return;
     _isUpdatingMarkers = true;
     try {
-      var next = toilets;
-      while (true) {
-        await _applyMarkers(next);
-        final pending = _pendingMarkers;
-        if (pending == null || !mounted) break;
+      while (_mapController != null && _pendingMarkers != null) {
+        final next = _pendingMarkers!;
         _pendingMarkers = null;
-        next = pending;
+        try {
+          await _applyMarkers(next);
+        } catch (e, st) {
+          debugPrint('[MapScreen] _updateMarkers 오류: $e\n$st');
+        }
       }
-    } catch (e, st) {
-      debugPrint('[MapScreen] _updateMarkers 오류: $e\n$st');
     } finally {
       _isUpdatingMarkers = false;
     }
@@ -298,20 +445,20 @@ class _MapScreenState extends ConsumerState<MapScreen> {
       centerLng: _currentCameraPosition.longitude,
     );
     final diff = diffMarkers(_markerToilets, targets);
-    if (diff.isEmpty) return;
 
     if (diff.clearAll) {
       await controller.clearOverlays(type: NOverlayType.clusterableMarker);
+      if (_mapController != controller) return;
       _markerToilets.clear();
     } else {
       for (final id in diff.toRemove) {
         await controller.deleteOverlay(
           NOverlayInfo(type: NOverlayType.clusterableMarker, id: id),
         );
+        if (_mapController != controller) return;
         _markerToilets.remove(id);
       }
     }
-    if (!mounted || _mapController == null) return;
 
     if (diff.toAdd.isNotEmpty) {
       final markers = <NClusterableMarker>{};
@@ -324,11 +471,15 @@ class _MapScreenState extends ConsumerState<MapScreen> {
         // 탭 시점의 최신 데이터를 쓴다(같은 id 의 정보가 갱신될 수 있음).
         marker.setOnTapListener((_) {
           final current = _markerToilets[id];
-          if (current != null && mounted) _showToiletBottomSheet(current);
+          if (current != null && mounted) {
+            Analytics.instance.markerTap();
+            _showToiletBottomSheet(current);
+          }
         });
         markers.add(marker);
       }
       await controller.addOverlayAll(markers);
+      if (_mapController != controller) return;
     }
     // 유지되는 마커의 정보도 최신으로 교체.
     _markerToilets
@@ -388,6 +539,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
   }
 
   Future<void> _launchNaverMap(ToiletModel toilet) async {
+    Analytics.instance.directions('naver');
     final name = Uri.encodeComponent(toilet.name ?? '화장실');
     final appUrl = Uri.parse(
       'nmap://route/public?dlat=${toilet.latitude}&dlng=${toilet.longitude}&dname=$name&appname=kr.co.daeddong',
@@ -413,6 +565,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
   }
 
   Future<void> _launchKakaoMap(ToiletModel toilet) async {
+    Analytics.instance.directions('kakao');
     final appUrl = Uri.parse(
       'kakaomap://look?p=${toilet.latitude},${toilet.longitude}',
     );
@@ -562,10 +715,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
   void _showSnackBar(String message) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message),
-        duration: const Duration(seconds: 2),
-      ),
+      SnackBar(content: Text(message), duration: const Duration(seconds: 2)),
     );
   }
 
@@ -594,16 +744,26 @@ class _MapScreenState extends ConsumerState<MapScreen> {
               ),
               locationButtonEnable: true,
             ),
-            clusterOptions: const NaverMapClusteringOptions(),
+            // Avoid the assertion reproduced during Android cluster transitions.
+            clusterOptions: defaultTargetPlatform == TargetPlatform.android
+                ? const NaverMapClusteringOptions(
+                    animationDuration: Duration.zero,
+                  )
+                : const NaverMapClusteringOptions(),
             onMapReady: (controller) {
+              if (!mounted) return;
               _mapController = controller;
+              setState(() {});
+              final personal = ref.read(myToiletsProvider).valueOrNull;
+              if (personal != null) unawaited(_updateMyToiletMarkers(personal));
               // 지도가 준비되기 전에 받은 목록이 있으면 반영.
               _updateMarkers(ref.read(mapProvider).filteredToiletList);
               // 첫 onCameraIdle 이 컨트롤러 준비 전에 와서 무시되면, 위치 권한을
               // 거부한 사용자는 지도를 움직이기 전까지 마커가 없다. 여기서 첫 로드를 보장한다.
               if (!_mapReady) unawaited(_onCameraIdle());
             },
-            onCameraChange: _onCameraChange,
+            onMapLongTapped: (_, position) =>
+                unawaited(_createMyToilet(position)),
             onCameraIdle: _onCameraIdle,
           ),
 
@@ -656,7 +816,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
           // ── API 에러 카드 ──
           if (mapState.error != null)
             Positioned(
-              bottom: bannerHeight + 16,
+              bottom: bannerHeight + 76,
               left: 16,
               right: 16,
               child: Material(
@@ -686,6 +846,17 @@ class _MapScreenState extends ConsumerState<MapScreen> {
                     ],
                   ),
                 ),
+              ),
+            ),
+
+          if (_mapController != null)
+            Positioned(
+              bottom: bannerHeight + 12,
+              right: 16,
+              child: FloatingActionButton.extended(
+                onPressed: () => unawaited(_createMyToilet()),
+                icon: const Icon(Icons.add),
+                label: const Text('내 화장실'),
               ),
             ),
 
