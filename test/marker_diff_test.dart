@@ -28,6 +28,26 @@ void main() {
       expect(r.keys, ['toilet_1']);
     });
 
+    test(
+      'drops non-finite and out-of-range coordinates before deduplication',
+      () {
+        final valid = t(1, 37.5, 127);
+        final targets = selectMarkerTargets(
+          [
+            t(1, double.nan, 127),
+            t(2, 37.5, double.infinity),
+            t(3, -91, 127),
+            t(4, 37.5, 181),
+            valid,
+            valid,
+          ],
+          centerLat: 37.5,
+          centerLng: 127,
+        );
+        expect(targets, {'toilet_1': valid});
+      },
+    );
+
     test('keeps the nearest maxCount toilets', () {
       final list = [
         for (var i = 0; i < 10; i++) t(i, 37.5 + i * 0.001, 127.0),

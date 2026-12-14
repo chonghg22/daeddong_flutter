@@ -13,7 +13,7 @@ String markerIdFor(ToiletModel t) {
   return 'toilet_${t.latitude!.toStringAsFixed(6)}_${t.longitude!.toStringAsFixed(6)}';
 }
 
-/// 좌표가 있는 화장실만 남기고, 중심에서 가까운 [maxCount] 개로 제한한다.
+/// 유효한 좌표가 있는 화장실을 중심에서 가까운 [maxCount] 개로 제한한다.
 /// 결과는 id 기준으로 중복이 제거된 Map.
 Map<String, ToiletModel> selectMarkerTargets(
   List<ToiletModel> toilets, {
@@ -21,9 +21,16 @@ Map<String, ToiletModel> selectMarkerTargets(
   required double centerLng,
   int maxCount = kMaxMarkers,
 }) {
-  final valid = toilets
-      .where((t) => t.latitude != null && t.longitude != null)
-      .toList();
+  final valid = toilets.where((t) {
+    final lat = t.latitude;
+    final lng = t.longitude;
+    return lat != null &&
+        lng != null &&
+        lat >= -90 &&
+        lat <= 90 &&
+        lng >= -180 &&
+        lng <= 180;
+  }).toList();
 
   if (valid.length > maxCount) {
     // 위도 1도 ≈ 경도 1도·cos(lat). 정렬용이므로 근사 거리로 충분하다.

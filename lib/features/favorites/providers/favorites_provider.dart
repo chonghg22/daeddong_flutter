@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:daeddong/core/analytics/analytics.dart';
 import 'package:daeddong/data/models/toilet_model.dart';
 
 class FavoritesNotifier extends StateNotifier<List<ToiletModel>> {
@@ -20,8 +21,7 @@ class FavoritesNotifier extends StateNotifier<List<ToiletModel>> {
     final prefs = await SharedPreferences.getInstance();
     final jsonList = prefs.getStringList(_key) ?? [];
     state = jsonList
-        .map((e) =>
-            ToiletModel.fromJson(jsonDecode(e) as Map<String, dynamic>))
+        .map((e) => ToiletModel.fromJson(jsonDecode(e) as Map<String, dynamic>))
         .toList();
   }
 
@@ -30,12 +30,15 @@ class FavoritesNotifier extends StateNotifier<List<ToiletModel>> {
     final updated = [...state, toilet];
     await _save(updated);
     state = updated;
+    Analytics.instance.favoriteAdd();
   }
 
   Future<void> removeFavorite(int seq) async {
+    if (!isFavorite(seq)) return;
     final updated = state.where((t) => t.seq != seq).toList();
     await _save(updated);
     state = updated;
+    Analytics.instance.favoriteRemove();
   }
 
   bool isFavorite(int? seq) {
@@ -60,5 +63,5 @@ class FavoritesNotifier extends StateNotifier<List<ToiletModel>> {
 
 final favoritesProvider =
     StateNotifierProvider<FavoritesNotifier, List<ToiletModel>>(
-  (ref) => FavoritesNotifier(),
-);
+      (ref) => FavoritesNotifier(),
+    );

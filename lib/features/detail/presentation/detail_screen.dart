@@ -9,6 +9,7 @@ import 'package:go_router/go_router.dart';
 
 import 'package:daeddong/data/models/toilet_model.dart';
 import 'package:daeddong/core/services/review_prompt_service.dart';
+import 'package:daeddong/core/analytics/analytics.dart';
 import 'package:daeddong/core/utils/safe_launch.dart';
 import 'package:daeddong/features/detail/providers/detail_provider.dart';
 import 'package:daeddong/features/favorites/providers/favorites_provider.dart';
@@ -26,6 +27,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
   @override
   void initState() {
     super.initState();
+    Analytics.instance.detailView();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       ref.read(detailProvider.notifier).loadToiletDetail(widget.seq);
     });
@@ -112,6 +114,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
   }
 
   Future<void> _launchKakaoMap(ToiletModel toilet) async {
+    Analytics.instance.directions('kakao');
     final appUrl = Uri.parse(
       'kakaomap://route?ep=${toilet.latitude},${toilet.longitude}&by=FOOT',
     );
@@ -134,6 +137,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
   }
 
   Future<void> _launchNaverMap(ToiletModel toilet) async {
+    Analytics.instance.directions('naver');
     final name = Uri.encodeComponent(toilet.name ?? '화장실');
     final appUrl = Uri.parse(
       'nmap://navigation?dlat=${toilet.latitude}&dlng=${toilet.longitude}&dname=$name&appname=kr.co.daeddong',

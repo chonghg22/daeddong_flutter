@@ -5,6 +5,7 @@ import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_naver_map/flutter_naver_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:daeddong/core/analytics/analytics.dart';
 import 'package:daeddong/core/constants/app_constants.dart';
 import 'package:daeddong/core/router/app_router.dart';
 import 'package:daeddong/core/services/review_prompt_service.dart';
@@ -14,6 +15,9 @@ import 'package:daeddong/core/theme/app_theme.dart';
 
 const _initTimeout = Duration(seconds: 8);
 
+// ignore: unused_element
+AppLifecycleListener? _lifecycleListener;
+
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   // 가장 먼저: 잡히지 않은 오류가 앱을 죽이지 않고 로그로 남도록.
@@ -21,6 +25,9 @@ void main() async {
 
   // 각 초기화는 실패·지연되어도 첫 화면이 뜨도록 개별로 감싼다.
   await _safeInit('dotenv', () => dotenv.load());
+  // 사용 이벤트 측정. 설정이 없으면 꺼짐. 리뷰 게이팅보다 먼저 돌아야
+  // 업데이트 사용자를 첫 실행으로 잘못 세지 않는다(설치일 키 공유).
+  await _safeInit('Analytics', Analytics.init);
   await Future.wait([
     _safeInit(
       'Supabase',
@@ -45,6 +52,12 @@ void main() async {
   ]);
 
   runApp(const ProviderScope(child: DaeddongApp()));
+
+  // 백그라운드에서 오래 있다 돌아오면 재방문(app_open)으로 센다.
+  _lifecycleListener = AppLifecycleListener(
+    onPause: () => Analytics.instance.onPaused(),
+    onResume: () => unawaited(Analytics.instance.onResumed()),
+  );
 
   // 광고 SDK 초기화는 첫 화면 이후로 미룬다(느린 네트워크에서 시작 지연 방지).
   WidgetsBinding.instance.addPostFrameCallback((_) {

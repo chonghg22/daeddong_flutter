@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:daeddong/core/analytics/analytics.dart';
 import 'package:daeddong/data/models/toilet_model.dart';
 import 'package:daeddong/data/repositories/toilet_repository.dart';
 
@@ -86,6 +87,7 @@ class MapState {
   final String? error;
   final ToiletModel? selectedToilet;
   final FilterState filterState;
+  final ({double latitude, double longitude})? loadedCenter;
 
   const MapState({
     this.toiletList = const [],
@@ -94,6 +96,7 @@ class MapState {
     this.error,
     this.selectedToilet,
     this.filterState = const FilterState(),
+    this.loadedCenter,
   });
 
   MapState copyWith({
@@ -103,6 +106,7 @@ class MapState {
     String? error,
     ToiletModel? selectedToilet,
     FilterState? filterState,
+    ({double latitude, double longitude})? loadedCenter,
     bool clearError = false,
     bool clearSelectedToilet = false,
   }) {
@@ -111,9 +115,11 @@ class MapState {
       filteredToiletList: filteredToiletList ?? this.filteredToiletList,
       isLoading: isLoading ?? this.isLoading,
       error: clearError ? null : (error ?? this.error),
-      selectedToilet:
-          clearSelectedToilet ? null : (selectedToilet ?? this.selectedToilet),
+      selectedToilet: clearSelectedToilet
+          ? null
+          : (selectedToilet ?? this.selectedToilet),
       filterState: filterState ?? this.filterState,
+      loadedCenter: loadedCenter ?? this.loadedCenter,
     );
   }
 }
@@ -141,13 +147,24 @@ class MapNotifier extends StateNotifier<MapState> {
         toiletList: list,
         filteredToiletList: filtered,
         isLoading: false,
+        loadedCenter: (latitude: lat, longitude: lng),
       );
+      Analytics.instance.mapFirstLoad(success: true, toiletCount: list.length);
     } catch (e) {
       debugPrint('[MapProvider] loadToilets 오류: $e');
       if (!mounted || seq != _requestSeq) return;
-      final message =
-          isNetworkError(e) ? '$kNetworkErrorPrefix $e' : e.toString();
-      state = state.copyWith(isLoading: false, error: message);
+      final message = isNetworkError(e)
+          ? '$kNetworkErrorPrefix $e'
+          : e.toString();
+      state = state.copyWith(
+        isLoading: false,
+        error: message,
+        loadedCenter: (latitude: lat, longitude: lng),
+      );
+      Analytics.instance.mapFirstLoad(
+        success: false,
+        networkError: isNetworkError(e),
+      );
     }
   }
 
@@ -170,7 +187,9 @@ class MapNotifier extends StateNotifier<MapState> {
   // ──────────────── 필터 적용 로직 ────────────────────────────────
 
   List<ToiletModel> _applyFilterToList(
-      List<ToiletModel> list, FilterState filter) {
+    List<ToiletModel> list,
+    FilterState filter,
+  ) {
     if (!filter.hasAnyFilter) return list;
     return list.where((t) {
       if (filter.isAlwaysOpen && !_isAlwaysOpen(t)) return false;

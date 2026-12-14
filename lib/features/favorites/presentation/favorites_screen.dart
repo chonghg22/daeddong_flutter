@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import 'package:daeddong/core/widgets/admob_banner_widget.dart';
 import 'package:daeddong/data/models/toilet_model.dart';
 import 'package:daeddong/features/favorites/providers/favorites_provider.dart';
+import 'package:daeddong/features/my_toilets/my_toilets_list.dart';
 
 class FavoritesScreen extends ConsumerWidget {
   const FavoritesScreen({super.key});
@@ -13,35 +14,59 @@ class FavoritesScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final favorites = ref.watch(favoritesProvider);
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('즐겨찾기'),
-        actions: [
-          if (favorites.isNotEmpty)
-            IconButton(
-              icon: const Icon(Icons.delete_sweep_outlined),
-              tooltip: '전체 삭제',
-              onPressed: () => _showClearAllDialog(context, ref),
+    return DefaultTabController(
+      length: 2,
+      child: Builder(
+        builder: (context) {
+          final tabs = DefaultTabController.of(context);
+          return Scaffold(
+            appBar: AppBar(
+              title: const Text('즐겨찾기'),
+              actions: [
+                if (favorites.isNotEmpty)
+                  AnimatedBuilder(
+                    animation: tabs,
+                    builder: (context, _) => tabs.index == 0
+                        ? IconButton(
+                            icon: const Icon(Icons.delete_sweep_outlined),
+                            tooltip: '전체 삭제',
+                            onPressed: () => _showClearAllDialog(context, ref),
+                          )
+                        : const SizedBox.shrink(),
+                  ),
+              ],
+              bottom: const TabBar(
+                tabs: [
+                  Tab(text: '공중화장실'),
+                  Tab(text: '내 화장실'),
+                ],
+              ),
             ),
-        ],
+            bottomNavigationBar: const AdmobBannerWidget(),
+            body: TabBarView(
+              children: [
+                favorites.isEmpty
+                    ? _buildEmptyState()
+                    : ListView.separated(
+                        itemCount: favorites.length,
+                        separatorBuilder: (context, index) =>
+                            Divider(height: 1, color: Colors.grey.shade200),
+                        itemBuilder: (context, index) {
+                          final toilet = favorites[index];
+                          return _FavoriteItem(
+                            toilet: toilet,
+                            onTap: () => context.push('/detail/${toilet.seq}'),
+                            onLongPress: () =>
+                                _showDeleteDialog(context, ref, toilet),
+                          );
+                        },
+                      ),
+                const MyToiletsList(),
+              ],
+            ),
+          );
+        },
       ),
-      bottomNavigationBar: const AdmobBannerWidget(),
-      body: favorites.isEmpty
-          ? _buildEmptyState()
-          : ListView.separated(
-              itemCount: favorites.length,
-              separatorBuilder: (context, index) =>
-                  Divider(height: 1, color: Colors.grey.shade200),
-              itemBuilder: (context, index) {
-                final toilet = favorites[index];
-                return _FavoriteItem(
-                  toilet: toilet,
-                  onTap: () => context.push('/detail/${toilet.seq}'),
-                  onLongPress: () =>
-                      _showDeleteDialog(context, ref, toilet),
-                );
-              },
-            ),
     );
   }
 
