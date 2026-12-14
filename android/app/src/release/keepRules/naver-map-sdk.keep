@@ -1,0 +1,37 @@
+# Based on the consumer rules in map-sdk 3.23.0. Review against the AAR when upgrading.
+-keepattributes Signature, *Annotation*, EnclosingMethod
+
+-keep,allowobfuscation @interface com.naver.maps.map.internal.NativeApi
+-keep @com.naver.maps.map.internal.NativeApi class * { *; }
+-keepclasseswithmembers class * { @com.naver.maps.map.internal.NativeApi <methods>; }
+-keepclasseswithmembers class * { @com.naver.maps.map.internal.NativeApi <fields>; }
+-keepclasseswithmembers class * { native <methods>; }
+
+-keep public class * implements com.naver.maps.map.text.TypefaceFactory {
+    public <init>(android.content.Context);
+}
+-keep public class * implements com.naver.maps.map.internal.OkHttpClientProvider {
+    public <init>();
+}
+-keep public class com.naver.maps.geometry.LatLng {
+    <fields>;
+    <init>(double, double);
+}
+-keep public class com.naver.maps.geometry.LatLngBounds {
+    <fields>;
+    <init>(double, double, double, double);
+}
+
+# libnavermap.so looks up these Gson types and members by name through JNI.
+-keep class com.google.gson.JsonArray,com.google.gson.JsonElement,com.google.gson.JsonObject,com.google.gson.JsonPrimitive {
+    *;
+}
+
+-keepnames class okhttp3.internal.publicsuffix.PublicSuffixDatabase
+-dontwarn com.google.android.gms.common.api.**
+-dontwarn com.google.android.gms.location.**
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn javax.annotation.**
+-dontwarn com.google.auto.value.AutoValue
+-dontnote com.google.gson.internal.UnsafeAllocator
