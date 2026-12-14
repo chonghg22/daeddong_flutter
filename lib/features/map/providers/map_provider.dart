@@ -87,6 +87,7 @@ class MapState {
   final String? error;
   final ToiletModel? selectedToilet;
   final FilterState filterState;
+  final ({double latitude, double longitude})? loadedCenter;
 
   const MapState({
     this.toiletList = const [],
@@ -95,6 +96,7 @@ class MapState {
     this.error,
     this.selectedToilet,
     this.filterState = const FilterState(),
+    this.loadedCenter,
   });
 
   MapState copyWith({
@@ -104,6 +106,7 @@ class MapState {
     String? error,
     ToiletModel? selectedToilet,
     FilterState? filterState,
+    ({double latitude, double longitude})? loadedCenter,
     bool clearError = false,
     bool clearSelectedToilet = false,
   }) {
@@ -116,6 +119,7 @@ class MapState {
           ? null
           : (selectedToilet ?? this.selectedToilet),
       filterState: filterState ?? this.filterState,
+      loadedCenter: loadedCenter ?? this.loadedCenter,
     );
   }
 }
@@ -143,6 +147,7 @@ class MapNotifier extends StateNotifier<MapState> {
         toiletList: list,
         filteredToiletList: filtered,
         isLoading: false,
+        loadedCenter: (latitude: lat, longitude: lng),
       );
       Analytics.instance.mapFirstLoad(success: true, toiletCount: list.length);
     } catch (e) {
@@ -151,7 +156,11 @@ class MapNotifier extends StateNotifier<MapState> {
       final message = isNetworkError(e)
           ? '$kNetworkErrorPrefix $e'
           : e.toString();
-      state = state.copyWith(isLoading: false, error: message);
+      state = state.copyWith(
+        isLoading: false,
+        error: message,
+        loadedCenter: (latitude: lat, longitude: lng),
+      );
       Analytics.instance.mapFirstLoad(
         success: false,
         networkError: isNetworkError(e),

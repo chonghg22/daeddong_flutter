@@ -15,6 +15,7 @@ import 'package:daeddong/core/utils/safe_launch.dart';
 import 'package:daeddong/core/widgets/admob_banner_widget.dart';
 import 'package:daeddong/data/models/toilet_model.dart';
 import 'package:daeddong/features/favorites/providers/favorites_provider.dart';
+import 'package:daeddong/features/map/presentation/first_run_card.dart';
 import 'package:daeddong/features/map/presentation/marker_diff.dart';
 import 'package:daeddong/features/map/providers/map_provider.dart';
 import 'package:daeddong/features/map/presentation/public_map_load_gate.dart';
@@ -26,6 +27,9 @@ import 'package:daeddong/features/my_toilets/my_toilets_store.dart';
 
 // 필터 칩 바 높이 (포지셔닝 계산에 사용)
 const double _kFilterBarHeight = 52.0;
+final _initialMapSeenProvider = StateProvider<bool>((ref) => false);
+
+enum _FirstRunStage { hidden, intro, locating, browse, nearby }
 
 class MapScreen extends ConsumerStatefulWidget {
   const MapScreen({super.key});
@@ -39,7 +43,13 @@ class _MapScreenState extends ConsumerState<MapScreen> {
   ProviderSubscription<List<ToiletModel>>? _filteredListSubscription;
   ProviderSubscription<String?>? _errorSubscription;
 
-  bool _locationDenied = false;
+  _FirstRunStage _firstRunStage = _FirstRunStage.hidden;
+  bool _requestingLocation = false;
+  bool _waitingForSettings = false;
+  bool _locationUnavailable = false;
+  PermissionStatus? _locationPermission;
+  NLatLng? _nearbyOrigin;
+  late final AppLifecycleListener _lifecycleListener;
 
   NLatLng _currentCameraPosition = const NLatLng(
     AppConstants.defaultLat,
@@ -68,8 +78,9 @@ class _MapScreenState extends ConsumerState<MapScreen> {
   @override
   void initState() {
     super.initState();
+    _lifecycleListener = AppLifecycleListener(onResume: _onResume);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(_handleLocationPermission());
+      if (mounted) unawaited(_initializeLocation());
     });
     _filteredListSubscription = ref.listenManual(
       mapProvider.select((s) => s.filteredToiletList),
@@ -109,6 +120,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
 
   @override
   void dispose() {
+    _lifecycleListener.dispose();
     _mapController = null;
     _pendingMarkers = null;
     _loadDebounce?.cancel();
@@ -120,125 +132,106 @@ class _MapScreenState extends ConsumerState<MapScreen> {
 
   // ───────────────────────── 위치 권한 처리 ──────────────────────────
 
-  Future<void> _handleLocationPermission() async {
+  Future<void> _initializeLocation() async {
+    final seen = ref.read(_initialMapSeenProvider);
+    ref.read(_initialMapSeenProvider.notifier).state = true;
+    final firstLaunch =
+        !seen && await ref.read(reviewPromptServiceProvider).isFirstLaunch();
     final current = await Permission.location.status;
     if (!mounted) return;
 
-    // 이미 허용된 경우 바로 위치 이동
+    setState(() {
+      _locationPermission = current;
+      if (firstLaunch) _firstRunStage = _FirstRunStage.intro;
+    });
     if (current.isGranted) {
       Analytics.instance.locationPermission('granted', step: 'already');
       await _moveToCurrentLocation();
-      return;
-    }
-
-    // 영구 거부된 경우 설정 다이얼로그
-    if (current.isPermanentlyDenied) {
+    } else if (!firstLaunch) {
       Analytics.instance.locationPermission(
-        'permanently_denied',
+        current.isPermanentlyDenied ? 'permanently_denied' : 'denied',
         step: 'already',
       );
-      if (mounted) {
-        setState(() => _locationDenied = true);
-        _showOpenSettingsDialog();
-      }
-      return;
-    }
-
-    // 아직 미결정(denied)인 경우 안내 팝업 → 시스템 팝업
-    final confirmed = await _showLocationGuideDialog();
-    if (!confirmed) {
-      Analytics.instance.locationPermission('denied', step: 'guide_cancelled');
-    }
-    if (!confirmed || !mounted) return;
-
-    final status = await Permission.location.request();
-    Analytics.instance.locationPermission(
-      status.isGranted
-          ? 'granted'
-          : status.isPermanentlyDenied
-          ? 'permanently_denied'
-          : 'denied',
-      step: 'requested',
-    );
-
-    if (status.isGranted) {
-      await _moveToCurrentLocation();
-    } else if (status.isPermanentlyDenied) {
-      if (mounted) {
-        setState(() => _locationDenied = true);
-        _showOpenSettingsDialog();
-      }
-    } else {
-      if (mounted) setState(() => _locationDenied = true);
     }
   }
 
-  Future<bool> _showLocationGuideDialog() async {
-    final result = await showDialog<bool>(
-      context: context,
-      barrierDismissible: false,
-      builder: (ctx) => AlertDialog(
-        title: const Text('위치 권한 필요'),
-        content: const Text('근처 화장실을 찾으려면 위치 권한이 필요해요.'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('취소'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('확인'),
-          ),
-        ],
-      ),
-    );
-    return result ?? false;
+  Future<void> _requestLocation() async {
+    if (_requestingLocation) return;
+    setState(() => _requestingLocation = true);
+    try {
+      var status = await Permission.location.status;
+      if (!mounted) return;
+      if (status.isPermanentlyDenied) {
+        setState(() => _locationPermission = status);
+        _waitingForSettings = true;
+        if (!await openAppSettings()) _waitingForSettings = false;
+        return;
+      }
+      final alreadyGranted = status.isGranted;
+      if (!alreadyGranted) status = await Permission.location.request();
+      if (!mounted) return;
+      Analytics.instance.locationPermission(
+        status.isGranted
+            ? 'granted'
+            : status.isPermanentlyDenied
+            ? 'permanently_denied'
+            : 'denied',
+        step: alreadyGranted ? 'already' : 'requested',
+      );
+      setState(() => _locationPermission = status);
+      if (status.isGranted) {
+        await _moveToCurrentLocation();
+      } else if (_firstRunStage != _FirstRunStage.hidden) {
+        _browseMap();
+      }
+    } finally {
+      if (mounted) setState(() => _requestingLocation = false);
+    }
   }
 
-  void _showOpenSettingsDialog() {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('위치 권한 필요'),
-        content: const Text('위치 권한이 영구적으로 거부되었어요.\n설정에서 권한을 허용해 주세요.'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('취소'),
-          ),
-          TextButton(
-            onPressed: () {
-              Navigator.pop(ctx);
-              openAppSettings();
-            },
-            child: const Text('설정으로 이동'),
-          ),
-        ],
-      ),
-    );
+  void _onResume() {
+    if (!_waitingForSettings) return;
+    _waitingForSettings = false;
+    unawaited(_checkSettingsResult());
+  }
+
+  Future<void> _checkSettingsResult() async {
+    final status = await Permission.location.status;
+    if (!mounted) return;
+    setState(() => _locationPermission = status);
+    if (status.isGranted) await _moveToCurrentLocation();
+  }
+
+  void _browseMap() {
+    setState(() => _firstRunStage = _FirstRunStage.browse);
+  }
+
+  void _dismissFirstRun() {
+    setState(() => _firstRunStage = _FirstRunStage.hidden);
   }
 
   Future<void> _moveToCurrentLocation() async {
+    final showNearby = _firstRunStage != _FirstRunStage.hidden;
+    if (showNearby) {
+      setState(() {
+        _firstRunStage = _FirstRunStage.locating;
+        _locationUnavailable = false;
+      });
+    }
     try {
       if (!await Geolocator.isLocationServiceEnabled()) {
-        _showSnackBar('위치 서비스(GPS)가 꺼져 있어요. 기본 위치로 보여드려요.');
+        _onLocationUnavailable(showNearby);
         return;
       }
 
-      // '대략적 위치'만 허용한 경우도 whileInUse 로 온다.
-      final permission = await Geolocator.checkPermission();
-      if (permission == LocationPermission.denied ||
-          permission == LocationPermission.deniedForever) {
-        if (mounted) setState(() => _locationDenied = true);
-        return;
+      // 저장된 위치는 기존 지도 이동에만 쓰고, 가까운 화장실은 현재 위치로 계산한다.
+      if (!showNearby) {
+        final last = await Geolocator.getLastKnownPosition().timeout(
+          const Duration(seconds: 2),
+          onTimeout: () => null,
+        );
+        if (last != null) await _moveCamera(last.latitude, last.longitude);
       }
-
-      // 1) 마지막 위치로 먼저 이동(즉시). 2) 현재 위치는 시간 제한을 둔다.
-      final last = await Geolocator.getLastKnownPosition().timeout(
-        const Duration(seconds: 2),
-        onTimeout: () => null,
-      );
-      if (last != null) await _moveCamera(last.latitude, last.longitude);
 
       final position = await Geolocator.getCurrentPosition(
         locationSettings: const LocationSettings(
@@ -246,13 +239,31 @@ class _MapScreenState extends ConsumerState<MapScreen> {
           timeLimit: Duration(seconds: 10),
         ),
       );
+      if (!mounted ||
+          (showNearby && _firstRunStage != _FirstRunStage.locating)) {
+        return;
+      }
       await _moveCamera(position.latitude, position.longitude);
-    } on TimeoutException {
-      // 실내 등 GPS 가 약함 → 마지막 위치/기본 위치 유지
-      debugPrint('[MapScreen] 현재 위치 timeout');
-    } catch (e) {
-      // 위치 오류 시 기본 위치 유지
-      debugPrint('[MapScreen] 현재 위치 오류: $e');
+      if (mounted && _firstRunStage == _FirstRunStage.locating) {
+        setState(() {
+          _nearbyOrigin = NLatLng(position.latitude, position.longitude);
+          _firstRunStage = _FirstRunStage.nearby;
+        });
+      }
+    } catch (_) {
+      _onLocationUnavailable(showNearby);
+    }
+  }
+
+  void _onLocationUnavailable(bool showNearby) {
+    if (!mounted) return;
+    if (!showNearby) {
+      _showSnackBar('현재 위치를 확인하지 못했어요.');
+    } else if (_firstRunStage == _FirstRunStage.locating) {
+      setState(() {
+        _locationUnavailable = true;
+        _firstRunStage = _FirstRunStage.browse;
+      });
     }
   }
 
@@ -260,6 +271,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     if (!mounted || _publicLoads.ticket == null) return;
     final latLng = NLatLng(lat, lng);
     _currentCameraPosition = latLng;
+    _currentZoom = 15;
     await _mapController?.updateCamera(
       NCameraUpdate.withParams(target: latLng, zoom: 15),
     );
@@ -282,6 +294,14 @@ class _MapScreenState extends ConsumerState<MapScreen> {
   }
 
   // ──────────────────────── 카메라 이벤트 ───────────────────────────
+
+  void _onCameraChange(NCameraUpdateReason reason, bool isAnimated) {
+    if (reason == NCameraUpdateReason.gesture &&
+        (_firstRunStage == _FirstRunStage.nearby ||
+            _firstRunStage == _FirstRunStage.locating)) {
+      _browseMap();
+    }
+  }
 
   Future<void> _onCameraIdle() async {
     final ticket = _publicLoads.ticket;
@@ -719,6 +739,173 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     );
   }
 
+  void _zoomOutForFirstRun() {
+    unawaited(
+      _mapController?.updateCamera(
+        NCameraUpdate.withParams(
+          target: _currentCameraPosition,
+          zoom: _currentZoom >= 15 ? 13 : 11,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFirstRunCard(MapState state) {
+    final locationAction = _locationPermission?.isPermanentlyDenied == true
+        ? '위치 설정 열기'
+        : '내 위치로 찾기';
+    final requestLocation = _requestingLocation ? null : _requestLocation;
+
+    switch (_firstRunStage) {
+      case _FirstRunStage.hidden:
+        return const SizedBox.shrink();
+      case _FirstRunStage.intro:
+        return FirstRunCard(
+          icon: Icons.wc_rounded,
+          title: '가까운 화장실을 찾아요',
+          description: '현재 위치를 사용하면 가까운 화장실과 길 안내를 바로 볼 수 있어요.',
+          primaryLabel: locationAction,
+          primaryIcon: Icons.my_location,
+          onPrimary: requestLocation,
+          secondaryLabel: '지도에서 찾기',
+          onSecondary: () {
+            Analytics.instance.locationPermission(
+              'denied',
+              step: 'guide_cancelled',
+            );
+            _browseMap();
+          },
+        );
+      case _FirstRunStage.locating:
+        return FirstRunCard(
+          icon: Icons.my_location,
+          title: '현재 위치를 찾는 중이에요',
+          description: '지도를 움직여 다른 지역을 먼저 볼 수도 있어요.',
+          secondaryLabel: '지도에서 찾기',
+          onSecondary: _browseMap,
+          loading: true,
+        );
+      case _FirstRunStage.browse:
+        if (state.error != null) return _buildFirstRunError();
+        if (state.loadedCenter != null &&
+            !state.isLoading &&
+            state.filteredToiletList.isEmpty) {
+          return _buildFirstRunEmpty(state);
+        }
+        return FirstRunCard(
+          icon: Icons.map_outlined,
+          title: _locationUnavailable ? '현재 위치를 확인하지 못했어요' : '지도에서 화장실 찾기',
+          description: '찾고 싶은 지역으로 지도를 움직이고 화장실 핀을 눌러보세요.',
+          secondaryLabel: locationAction,
+          onSecondary: requestLocation,
+          onClose: _dismissFirstRun,
+        );
+      case _FirstRunStage.nearby:
+        final origin = _nearbyOrigin!;
+        final center = state.loadedCenter;
+        if (state.isLoading ||
+            center == null ||
+            Geolocator.distanceBetween(
+                  origin.latitude,
+                  origin.longitude,
+                  center.latitude,
+                  center.longitude,
+                ) >
+                25) {
+          return FirstRunCard(
+            icon: Icons.wc_rounded,
+            title: '근처 화장실을 찾는 중이에요',
+            description: '현재 위치 주변의 화장실 정보를 불러오고 있어요.',
+            loading: true,
+            onClose: _dismissFirstRun,
+          );
+        }
+        if (state.error != null) return _buildFirstRunError();
+
+        ToiletModel? closest;
+        var distance = double.infinity;
+        for (final toilet in state.filteredToiletList) {
+          final lat = toilet.latitude;
+          final lng = toilet.longitude;
+          if (lat == null ||
+              lng == null ||
+              !lat.isFinite ||
+              !lng.isFinite ||
+              lat.abs() > 90 ||
+              lng.abs() > 180 ||
+              (lat == 0 && lng == 0)) {
+            continue;
+          }
+          final meters = Geolocator.distanceBetween(
+            origin.latitude,
+            origin.longitude,
+            lat,
+            lng,
+          );
+          if (meters < distance) {
+            closest = toilet;
+            distance = meters;
+          }
+        }
+        final toilet = closest;
+        if (toilet == null) return _buildFirstRunEmpty(state);
+        final name = toilet.name?.trim();
+        final distanceLabel = distance < 1000
+            ? '${distance.round()} m'
+            : '${(distance / 1000).toStringAsFixed(1)} km';
+        return FirstRunCard(
+          icon: Icons.wc_rounded,
+          title: name == null || name.isEmpty ? '가까운 화장실' : name,
+          description: '가장 가까운 화장실 · 직선거리 약 $distanceLabel',
+          primaryLabel: '길 안내',
+          primaryIcon: Icons.directions_outlined,
+          onPrimary: () => _showNavigationDialog(toilet),
+          secondaryLabel: '화장실 정보',
+          onSecondary: () => _showToiletBottomSheet(toilet),
+          onClose: _dismissFirstRun,
+        );
+    }
+  }
+
+  Widget _buildFirstRunEmpty(MapState state) {
+    final filtered = state.filterState.hasAnyFilter;
+    final canZoomOut = _currentZoom >= 13;
+    return FirstRunCard(
+      icon: Icons.search_off_rounded,
+      title: filtered ? '필터에 맞는 화장실이 없어요' : '이 범위에 화장실이 없어요',
+      description: filtered
+          ? '필터를 해제하거나 다른 지역을 찾아보세요.'
+          : '검색 범위를 넓히거나 지도를 움직여 보세요.',
+      primaryLabel: filtered
+          ? '필터 해제'
+          : canZoomOut
+          ? '범위 넓히기'
+          : '지도 둘러보기',
+      primaryIcon: filtered
+          ? Icons.filter_alt_off_outlined
+          : Icons.zoom_out_map,
+      onPrimary: filtered
+          ? () =>
+                ref.read(mapProvider.notifier).applyFilter(const FilterState())
+          : canZoomOut
+          ? _zoomOutForFirstRun
+          : _dismissFirstRun,
+      onClose: _dismissFirstRun,
+    );
+  }
+
+  Widget _buildFirstRunError() {
+    return FirstRunCard(
+      icon: Icons.cloud_off_outlined,
+      title: '화장실 정보를 불러오지 못했어요',
+      description: '연결을 확인하고 다시 시도해 주세요.',
+      primaryLabel: '다시 시도',
+      primaryIcon: Icons.refresh,
+      onPrimary: () => _loadToilets(_currentCameraPosition, _currentZoom),
+      onClose: _dismissFirstRun,
+    );
+  }
+
   // ────────────────────────────── UI ───────────────────────────────
 
   @override
@@ -727,7 +914,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     final mapState = ref.watch(mapProvider);
 
     const double bannerHeight = 50.0;
-    final topOffset = topPadding + (_locationDenied ? 44.0 : 0.0);
+    final showFirstRun = _firstRunStage != _FirstRunStage.hidden;
 
     return Scaffold(
       body: Stack(
@@ -742,7 +929,6 @@ class _MapScreenState extends ConsumerState<MapScreen> {
                 ),
                 zoom: 15,
               ),
-              locationButtonEnable: true,
             ),
             // Avoid the assertion reproduced during Android cluster transitions.
             clusterOptions: defaultTargetPlatform == TargetPlatform.android
@@ -750,7 +936,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
                     animationDuration: Duration.zero,
                   )
                 : const NaverMapClusteringOptions(),
-            onMapReady: (controller) {
+            onMapReady: (controller) async {
               if (!mounted) return;
               _mapController = controller;
               setState(() {});
@@ -760,48 +946,36 @@ class _MapScreenState extends ConsumerState<MapScreen> {
               _updateMarkers(ref.read(mapProvider).filteredToiletList);
               // 첫 onCameraIdle 이 컨트롤러 준비 전에 와서 무시되면, 위치 권한을
               // 거부한 사용자는 지도를 움직이기 전까지 마커가 없다. 여기서 첫 로드를 보장한다.
-              if (!_mapReady) unawaited(_onCameraIdle());
+              if (_currentCameraPosition !=
+                  const NLatLng(
+                    AppConstants.defaultLat,
+                    AppConstants.defaultLng,
+                  )) {
+                await _moveCamera(
+                  _currentCameraPosition.latitude,
+                  _currentCameraPosition.longitude,
+                );
+              }
+              if (!_mapReady && mounted) unawaited(_onCameraIdle());
             },
             onMapLongTapped: (_, position) =>
                 unawaited(_createMyToilet(position)),
+            onCameraChange: _onCameraChange,
             onCameraIdle: _onCameraIdle,
           ),
 
-          // ── 위치 권한 거부 배너 ──
-          if (_locationDenied)
-            Positioned(
-              top: topPadding,
-              left: 0,
-              right: 0,
-              child: GestureDetector(
-                onTap: openAppSettings,
-                child: Container(
-                  color: Colors.orange.shade700,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 10,
-                  ),
-                  child: const Text(
-                    '위치 권한을 허용하면 내 주변 화장실을 찾을 수 있어요  ›',
-                    style: TextStyle(color: Colors.white, fontSize: 13),
-                    textAlign: TextAlign.center,
-                  ),
-                ),
-              ),
-            ),
-
           // ── 필터 칩 바 ──
           Positioned(
-            top: topOffset,
+            top: topPadding,
             left: 0,
             right: 0,
             child: _buildFilterChipBar(mapState.filterState),
           ),
 
           // ── 로딩 인디케이터 ──
-          if (mapState.isLoading)
+          if (mapState.isLoading && !showFirstRun)
             Positioned(
-              top: topOffset + _kFilterBarHeight + 8,
+              top: topPadding + _kFilterBarHeight + 8,
               left: 0,
               right: 0,
               child: const Center(
@@ -814,7 +988,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
             ),
 
           // ── API 에러 카드 ──
-          if (mapState.error != null)
+          if (mapState.error != null && !showFirstRun)
             Positioned(
               bottom: bannerHeight + 76,
               left: 16,
@@ -846,6 +1020,26 @@ class _MapScreenState extends ConsumerState<MapScreen> {
                     ],
                   ),
                 ),
+              ),
+            ),
+
+          if (showFirstRun)
+            Positioned(
+              bottom: bannerHeight + 78,
+              left: 16,
+              right: 16,
+              child: _buildFirstRunCard(mapState),
+            ),
+
+          if (_mapController != null)
+            Positioned(
+              bottom: bannerHeight + 12,
+              left: 16,
+              child: FloatingActionButton(
+                heroTag: 'map-location',
+                tooltip: '내 위치',
+                onPressed: _requestingLocation ? null : _requestLocation,
+                child: const Icon(Icons.my_location),
               ),
             ),
 

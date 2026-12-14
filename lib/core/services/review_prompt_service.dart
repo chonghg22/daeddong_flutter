@@ -51,6 +51,10 @@ class ReviewPromptService {
   final ReviewRequester _requester;
   final DateTime Function() _now;
 
+  /// 앱 시작 시 기록한 실행 횟수로 기존 설치를 구분한다.
+  Future<bool> isFirstLaunch() async =>
+      (await _prefs()).getInt(_launchCountKey) == 1;
+
   Future<void> recordAppLaunch() async {
     final prefs = await _prefs();
     await _ensureInstallDate(prefs);
