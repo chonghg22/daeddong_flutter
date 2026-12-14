@@ -211,6 +211,12 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     setState(() => _firstRunStage = _FirstRunStage.browse);
   }
 
+  void _chooseBrowseOnFirstRun() {
+    Analytics.instance.firstRunChoice(FirstRunChoice.browseMap);
+    Analytics.instance.locationPermission('denied', step: 'guide_cancelled');
+    _browseMap();
+  }
+
   void _dismissFirstRun() {
     setState(() => _firstRunStage = _FirstRunStage.hidden);
   }
@@ -786,14 +792,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
           primaryIcon: Icons.my_location,
           onPrimary: requestLocation,
           secondaryLabel: '지도에서 찾기',
-          onSecondary: () {
-            Analytics.instance.firstRunChoice(FirstRunChoice.browseMap);
-            Analytics.instance.locationPermission(
-              'denied',
-              step: 'guide_cancelled',
-            );
-            _browseMap();
-          },
+          onSecondary: _requestingLocation ? null : _chooseBrowseOnFirstRun,
         );
       case _FirstRunStage.locating:
         return FirstRunCard(
@@ -873,8 +872,9 @@ class _MapScreenState extends ConsumerState<MapScreen> {
           }
         }
         final toilet = closest;
-        if (toilet == null)
+        if (toilet == null) {
           return _buildFirstRunEmpty(state, FirstRunSource.gps);
+        }
         _reportFirstRunResultOnFrame(FirstRunSource.gps, FirstRunOutcome.found);
         final name = toilet.name?.trim();
         final distanceLabel = distance < 1000
