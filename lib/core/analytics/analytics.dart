@@ -7,6 +7,26 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:daeddong/core/analytics/umami_client.dart';
 
+enum FirstRunChoice {
+  useLocation('use_location'),
+  browseMap('browse_map');
+
+  const FirstRunChoice(this.value);
+  final String value;
+}
+
+enum FirstRunSource { gps, map }
+
+enum FirstRunOutcome {
+  found('found'),
+  empty('empty'),
+  error('error'),
+  locationUnavailable('location_unavailable');
+
+  const FirstRunOutcome(this.value);
+  final String value;
+}
+
 /// 앱 사용 이벤트 측정(셀프호스팅 Umami).
 ///
 /// 보내는 값은 이벤트 이름과 아래의 짧은 구간·종류 문자열뿐이다.
@@ -18,6 +38,8 @@ import 'package:daeddong/core/analytics/umami_client.dart';
 /// | app_first_open | - |
 /// | app_open | start(cold/resume), day(d0…d30+), first_of_day, return_d1?, return_d7? |
 /// | location_permission | result(granted/denied/permanently_denied), step(already/requested/guide_cancelled) |
+/// | first_run_choice | choice(use_location/browse_map) |
+/// | first_run_result | source(gps/map), result, elapsed(구간) |
 /// | map_first_load | result(success/fail), time(구간), count(구간) 또는 error(network/other) |
 /// | marker_tap | - |
 /// | detail_view | - |
@@ -52,6 +74,8 @@ class Analytics {
   DateTime? _installDate;
   DateTime? _pausedAt;
   bool _mapFirstLoadReported = false;
+  Duration? _firstRunChoiceAt;
+  final _firstRunReportedSources = <FirstRunSource>{};
 
   bool get isEnabled => _client?.isEnabled ?? false;
 
@@ -159,6 +183,24 @@ class Analytics {
   /// [step]: already(이미 결정됨) / requested(시스템 팝업) / guide_cancelled(안내 팝업에서 취소).
   void locationPermission(String result, {required String step}) =>
       _track('location_permission', {'result': result, 'step': step});
+
+  void firstRunChoice(FirstRunChoice choice) {
+    if (_firstRunChoiceAt != null) return;
+    _firstRunChoiceAt = _sinceStart.elapsed;
+    _track('first_run_choice', {'choice': choice.value});
+  }
+
+  /// 첫 실행 동안 각 탐색 방식에서 처음 도달한 결과만 기록한다.
+  void firstRunResult(FirstRunSource source, FirstRunOutcome outcome) {
+    if (!_firstRunReportedSources.add(source)) return;
+    _track('first_run_result', {
+      'source': source.name,
+      'result': outcome.value,
+      'elapsed': durationBucket(
+        _sinceStart.elapsed - (_firstRunChoiceAt ?? Duration.zero),
+      ),
+    });
+  }
 
   /// 앱 실행 후 처음 화장실 목록을 받았을 때(성공/실패) 1회.
   void mapFirstLoad({

@@ -112,7 +112,9 @@ class _MapScreenState extends ConsumerState<MapScreen> {
       error,
     ) {
       if (!mounted) return;
-      if (error != null && error.startsWith(kNetworkErrorPrefix)) {
+      if (_firstRunStage == _FirstRunStage.hidden &&
+          error != null &&
+          error.startsWith(kNetworkErrorPrefix)) {
         _showNetworkErrorSnackBar();
       }
     });
@@ -157,6 +159,9 @@ class _MapScreenState extends ConsumerState<MapScreen> {
 
   Future<void> _requestLocation() async {
     if (_requestingLocation) return;
+    if (_firstRunStage == _FirstRunStage.intro) {
+      Analytics.instance.firstRunChoice(FirstRunChoice.useLocation);
+    }
     setState(() => _requestingLocation = true);
     try {
       var status = await Permission.location.status;
@@ -260,6 +265,10 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     if (!showNearby) {
       _showSnackBar('현재 위치를 확인하지 못했어요.');
     } else if (_firstRunStage == _FirstRunStage.locating) {
+      Analytics.instance.firstRunResult(
+        FirstRunSource.gps,
+        FirstRunOutcome.locationUnavailable,
+      );
       setState(() {
         _locationUnavailable = true;
         _firstRunStage = _FirstRunStage.browse;
@@ -750,6 +759,15 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     );
   }
 
+  void _reportFirstRunResultOnFrame(
+    FirstRunSource source,
+    FirstRunOutcome outcome,
+  ) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) Analytics.instance.firstRunResult(source, outcome);
+    });
+  }
+
   Widget _buildFirstRunCard(MapState state) {
     final locationAction = _locationPermission?.isPermanentlyDenied == true
         ? '위치 설정 열기'
@@ -769,6 +787,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
           onPrimary: requestLocation,
           secondaryLabel: '지도에서 찾기',
           onSecondary: () {
+            Analytics.instance.firstRunChoice(FirstRunChoice.browseMap);
             Analytics.instance.locationPermission(
               'denied',
               step: 'guide_cancelled',
@@ -786,11 +805,15 @@ class _MapScreenState extends ConsumerState<MapScreen> {
           loading: true,
         );
       case _FirstRunStage.browse:
-        if (state.error != null) return _buildFirstRunError();
-        if (state.loadedCenter != null &&
-            !state.isLoading &&
-            state.filteredToiletList.isEmpty) {
-          return _buildFirstRunEmpty(state);
+        if (state.error != null) return _buildFirstRunError(FirstRunSource.map);
+        if (state.loadedCenter != null && !state.isLoading) {
+          if (state.filteredToiletList.isEmpty) {
+            return _buildFirstRunEmpty(state, FirstRunSource.map);
+          }
+          _reportFirstRunResultOnFrame(
+            FirstRunSource.map,
+            FirstRunOutcome.found,
+          );
         }
         return FirstRunCard(
           icon: Icons.map_outlined,
@@ -816,11 +839,13 @@ class _MapScreenState extends ConsumerState<MapScreen> {
             icon: Icons.wc_rounded,
             title: '근처 화장실을 찾는 중이에요',
             description: '현재 위치 주변의 화장실 정보를 불러오고 있어요.',
+            secondaryLabel: '지도에서 찾기',
+            onSecondary: _browseMap,
             loading: true,
             onClose: _dismissFirstRun,
           );
         }
-        if (state.error != null) return _buildFirstRunError();
+        if (state.error != null) return _buildFirstRunError(FirstRunSource.gps);
 
         ToiletModel? closest;
         var distance = double.infinity;
@@ -848,7 +873,9 @@ class _MapScreenState extends ConsumerState<MapScreen> {
           }
         }
         final toilet = closest;
-        if (toilet == null) return _buildFirstRunEmpty(state);
+        if (toilet == null)
+          return _buildFirstRunEmpty(state, FirstRunSource.gps);
+        _reportFirstRunResultOnFrame(FirstRunSource.gps, FirstRunOutcome.found);
         final name = toilet.name?.trim();
         final distanceLabel = distance < 1000
             ? '${distance.round()} m'
@@ -867,7 +894,8 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     }
   }
 
-  Widget _buildFirstRunEmpty(MapState state) {
+  Widget _buildFirstRunEmpty(MapState state, FirstRunSource source) {
+    _reportFirstRunResultOnFrame(source, FirstRunOutcome.empty);
     final filtered = state.filterState.hasAnyFilter;
     final canZoomOut = _currentZoom >= 13;
     return FirstRunCard(
@@ -894,7 +922,8 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     );
   }
 
-  Widget _buildFirstRunError() {
+  Widget _buildFirstRunError(FirstRunSource source) {
+    _reportFirstRunResultOnFrame(source, FirstRunOutcome.error);
     return FirstRunCard(
       icon: Icons.cloud_off_outlined,
       title: '화장실 정보를 불러오지 못했어요',

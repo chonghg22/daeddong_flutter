@@ -13,6 +13,8 @@
 | app_first_open | 설치 후 첫 실행(분석 도입 전부터 쓰던 사용자는 제외) | 없음 |
 | app_open | 콜드 스타트, 또는 백그라운드 30분 이상 후 복귀 | `start` cold/resume, `day` d0·d1·d2_6·d7·d8_13·d14_29·d30+, `first_of_day`, `return_d1`/`return_d7`(그날 첫 실행일 때만 true) |
 | location_permission | 지도 화면 진입 시 권한 확인 결과 | `result` granted/denied/permanently_denied, `step` already/requested/guide_cancelled |
+| first_run_choice | 새 설치의 첫 지도 안내에서 처음 선택할 때 1회 | `choice` use_location/browse_map |
+| first_run_result | 첫 실행에 탐색 방식별로 처음 노출된 조회 결과 또는 GPS 확인 실패 | `source` gps/map, `result` found/empty/error/location_unavailable, `elapsed` 첫 선택 이후 시간 구간(선택 없이 위치가 이미 허용된 경우 앱 시작 기준) |
 | map_first_load | 실행 후 첫 화장실 목록 결과(1회) | `result` success/fail, `time` <1s·1-2s·2-3s·3-5s·5-10s·10s+ (앱 시작부터), `count` 0·1-9·10-49·50-99·100+ 또는 `error` network/other |
 | marker_tap | 지도 마커 탭 | 없음 |
 | detail_view | 상세 화면 열림 | 없음 |

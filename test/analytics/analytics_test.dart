@@ -128,6 +128,49 @@ void main() {
     expect(sent.single['data']['error'], 'network');
   });
 
+  test('first run sends one choice and the first result per source', () async {
+    final analytics = await make();
+    analytics.firstRunChoice(FirstRunChoice.useLocation);
+    analytics.firstRunChoice(FirstRunChoice.browseMap);
+    analytics.firstRunResult(
+      FirstRunSource.gps,
+      FirstRunOutcome.locationUnavailable,
+    );
+    analytics.firstRunResult(FirstRunSource.gps, FirstRunOutcome.found);
+    analytics.firstRunResult(FirstRunSource.map, FirstRunOutcome.empty);
+    analytics.firstRunResult(FirstRunSource.map, FirstRunOutcome.found);
+    await settle();
+
+    expect(sent.map((event) => event['name']), [
+      'first_run_choice',
+      'first_run_result',
+      'first_run_result',
+    ]);
+    expect(sent[0]['data'], {'choice': 'use_location'});
+    expect(sent[1]['data'], {
+      'source': 'gps',
+      'result': 'location_unavailable',
+      'elapsed': '<1s',
+    });
+    expect(sent[2]['data'], {
+      'source': 'map',
+      'result': 'empty',
+      'elapsed': '<1s',
+    });
+  });
+
+  test('browse choice and query failure send only fixed properties', () async {
+    final analytics = await make();
+    analytics.firstRunChoice(FirstRunChoice.browseMap);
+    analytics.firstRunResult(FirstRunSource.map, FirstRunOutcome.error);
+    await settle();
+
+    expect(sent.map((event) => event['data']), [
+      {'choice': 'browse_map'},
+      {'source': 'map', 'result': 'error', 'elapsed': '<1s'},
+    ]);
+  });
+
   test('event payloads never contain coordinates or extra fields', () async {
     final a = await make();
     await a.recordLaunch();
