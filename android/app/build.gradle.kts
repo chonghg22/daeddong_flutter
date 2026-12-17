@@ -19,6 +19,37 @@ if (envFile.exists()) {
     envProperties.load(FileInputStream(envFile))
 }
 
+val productionEnvFile = rootProject.file("../.env.example")
+val verifyReleaseUmami by tasks.registering {
+    description = "Checks the production Umami configuration before building the release."
+    inputs.files(productionEnvFile, envFile)
+
+    doLast {
+        val expected = Properties().apply {
+            productionEnvFile.reader(Charsets.UTF_8).use { load(it) }
+        }
+        check(
+            expected.getProperty("UMAMI_HOST") == "https://analytics.near-book.com" &&
+            !expected.getProperty("UMAMI_WEBSITE_ID").isNullOrBlank()
+        ) {
+            "Production Umami settings are missing or invalid in .env.example."
+        }
+
+        val releaseLines = if (envFile.isFile) envFile.readLines() else emptyList()
+        for (key in listOf("UMAMI_HOST", "UMAMI_WEBSITE_ID")) {
+            val assignment = Regex("""\s*(?:export\s+)?$key\s*=(.*)""")
+            val values = releaseLines.mapNotNull { assignment.matchEntire(it)?.groupValues?.get(1)?.trim() }
+            check(values == listOf(expected.getProperty(key))) {
+                "Set $key in the root .env to the production value from .env.example."
+            }
+        }
+    }
+}
+
+tasks.matching { it.name == "compileFlutterBuildDaeddongRelease" }.configureEach {
+    dependsOn(verifyReleaseUmami)
+}
+
 android {
     namespace = "kr.co.daeddong"
     compileSdk = flutter.compileSdkVersion

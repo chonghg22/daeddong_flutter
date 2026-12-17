@@ -3,6 +3,7 @@
 - 서버: 셀프호스팅 Umami `https://analytics.near-book.com` (jack-server `/opt/stacks/umami`, nearbook·Stamper와 공용)
 - 사이트: "대똥여지도 앱" (domain `kr.co.daeddong`), website id `16569683-f051-40d3-845b-ebbbf2865569`
 - 설정: 빌드에 쓰는 루트 `.env`의 `UMAMI_HOST`, `UMAMI_WEBSITE_ID`. 둘 중 하나라도 비면 전송하지 않는다.
+- Android 릴리스 빌드 전에 `.env.example`의 운영 Umami 설정 두 줄을 루트 `.env`에 복사한다. Gradle은 두 값이 운영 설정과 일치하는지 확인한 뒤 릴리스 APK 또는 AAB를 빌드한다.
 - 코드: `lib/core/analytics/umami_client.dart`(전송), `lib/core/analytics/analytics.dart`(이벤트·재방문 계산)
 - 전송: `POST /api/send` (type `event`). 실패는 무시, 메모리 큐 최대 20개·기본 이벤트당 최대 3회 시도, UI 비차단.
 
