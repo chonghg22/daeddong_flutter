@@ -9,6 +9,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'package:daeddong/core/constants/app_constants.dart';
+import 'package:daeddong/core/services/current_position.dart';
 import 'package:daeddong/core/services/review_prompt_service.dart';
 import 'package:daeddong/core/analytics/analytics.dart';
 import 'package:daeddong/core/utils/safe_launch.dart';
@@ -244,12 +245,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
         if (last != null) await _moveCamera(last.latitude, last.longitude);
       }
 
-      final position = await Geolocator.getCurrentPosition(
-        locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.high,
-          timeLimit: Duration(seconds: 10),
-        ),
-      );
+      final position = await getCurrentPositionOnce();
       if (!mounted ||
           (showNearby && _firstRunStage != _FirstRunStage.locating)) {
         return;
