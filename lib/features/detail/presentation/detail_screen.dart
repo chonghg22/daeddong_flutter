@@ -10,6 +10,7 @@ import 'package:go_router/go_router.dart';
 import 'package:daeddong/data/models/toilet_model.dart';
 import 'package:daeddong/core/services/review_prompt_service.dart';
 import 'package:daeddong/core/analytics/analytics.dart';
+import 'package:daeddong/core/utils/opening_hours.dart';
 import 'package:daeddong/core/utils/safe_launch.dart';
 import 'package:daeddong/features/detail/providers/detail_provider.dart';
 import 'package:daeddong/features/favorites/providers/favorites_provider.dart';
@@ -31,40 +32,6 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       ref.read(detailProvider.notifier).loadToiletDetail(widget.seq);
     });
-  }
-
-  // ─────────────────────── 운영 여부 계산 ───────────────────────────
-
-  bool _isOperating(String? openTime, String? closeTime) {
-    if (openTime == null || closeTime == null) return false;
-    final open = _parseTime(openTime);
-    final close = _parseTime(closeTime);
-    if (open == null || close == null) return false;
-
-    final now = TimeOfDay.now();
-    final nowMinutes = now.hour * 60 + now.minute;
-    final openMinutes = open.hour * 60 + open.minute;
-    final closeMinutes = close.hour * 60 + close.minute;
-
-    if (openMinutes == 0 && closeMinutes == 0) return true;
-
-    if (closeMinutes > openMinutes) {
-      return nowMinutes >= openMinutes && nowMinutes < closeMinutes;
-    } else {
-      return nowMinutes >= openMinutes || nowMinutes < closeMinutes;
-    }
-  }
-
-  TimeOfDay? _parseTime(String timeStr) {
-    try {
-      final parts = timeStr.split(':');
-      final hour = int.parse(parts[0]);
-      final minute = int.parse(parts[1]);
-      if (hour == 24) return const TimeOfDay(hour: 0, minute: 0);
-      return TimeOfDay(hour: hour, minute: minute);
-    } catch (_) {
-      return null;
-    }
   }
 
   // ─────────────────────── 즐겨찾기 토글 ───────────────────────────
@@ -162,9 +129,8 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
 
   void _showLaunchFailed() {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('지도 앱을 열 수 없어요.')),
-    );
+    ScaffoldMessenger.of(context)
+        .showSnackBar(const SnackBar(content: Text('지도 앱을 열 수 없어요.')));
   }
 
   void _recordNavigationSuccess() {
@@ -235,7 +201,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
     final toilet = state.toilet;
     if (toilet == null) return const SizedBox.shrink();
 
-    final operating = _isOperating(toilet.openTime, toilet.closeTime);
+    final openingHours = OpeningHours.of(toilet);
 
     return SingleChildScrollView(
       padding: const EdgeInsets.all(20),
@@ -245,7 +211,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
           // ── 운영 상태 뱃지 ──
           Row(
             children: [
-              _OperatingBadge(isOperating: operating),
+              _OperatingBadge(status: openingHours.statusAt(DateTime.now())),
               if (toilet.toiletType != null) ...[
                 const SizedBox(width: 8),
                 _TypeBadge(type: toilet.toiletType!),
@@ -265,12 +231,11 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
                   label: '주소',
                   value: toilet.address!,
                 ),
-              if (toilet.openTime != null)
-                _InfoRow(
-                  icon: Icons.access_time,
-                  label: '운영시간',
-                  value: '${toilet.openTime} ~ ${toilet.closeTime ?? ''}',
-                ),
+              _InfoRow(
+                icon: Icons.access_time,
+                label: '운영시간',
+                value: openingHours.label,
+              ),
               if (toilet.countMan != null || toilet.countWomen != null)
                 _InfoRow(
                   icon: Icons.wc,
@@ -371,24 +336,29 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
 // ─────────────────────── 보조 위젯 ───────────────────────────────────
 
 class _OperatingBadge extends StatelessWidget {
-  final bool isOperating;
+  final OperatingStatus status;
 
-  const _OperatingBadge({required this.isOperating});
+  const _OperatingBadge({required this.status});
 
   @override
   Widget build(BuildContext context) {
+    final color = switch (status) {
+      OperatingStatus.open => Colors.green,
+      OperatingStatus.closed => Colors.red,
+      OperatingStatus.unknown => Colors.blueGrey,
+    };
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
       decoration: BoxDecoration(
-        color: isOperating ? Colors.green.shade100 : Colors.red.shade100,
+        color: color.shade100,
         borderRadius: BorderRadius.circular(12),
       ),
       child: Text(
-        isOperating ? '운영중' : '운영종료',
+        status.label,
         style: TextStyle(
           fontSize: 13,
           fontWeight: FontWeight.w600,
-          color: isOperating ? Colors.green.shade700 : Colors.red.shade700,
+          color: color.shade700,
         ),
       ),
     );
