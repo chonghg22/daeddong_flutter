@@ -11,6 +11,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:daeddong/core/constants/app_constants.dart';
 import 'package:daeddong/core/services/review_prompt_service.dart';
 import 'package:daeddong/core/analytics/analytics.dart';
+import 'package:daeddong/core/utils/opening_hours.dart';
 import 'package:daeddong/core/utils/safe_launch.dart';
 import 'package:daeddong/core/widgets/admob_banner_widget.dart';
 import 'package:daeddong/data/models/toilet_model.dart';
@@ -1458,11 +1459,10 @@ class _ToiletBottomSheet extends ConsumerWidget {
               _InfoRow(icon: Icons.location_on_outlined, text: toilet.address!),
 
             // 개방시간
-            if (toilet.openTime != null)
-              _InfoRow(
-                icon: Icons.access_time,
-                text: '${toilet.openTime} ~ ${toilet.closeTime ?? ''}',
-              ),
+            _InfoRow(
+              icon: Icons.access_time,
+              text: OpeningHours.of(toilet).summaryAt(DateTime.now()),
+            ),
 
             const SizedBox(height: 10),
 

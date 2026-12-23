@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:daeddong/core/analytics/analytics.dart';
+import 'package:daeddong/core/utils/opening_hours.dart';
 import 'package:daeddong/data/models/toilet_model.dart';
 import 'package:daeddong/data/repositories/toilet_repository.dart';
 
@@ -191,8 +192,9 @@ class MapNotifier extends StateNotifier<MapState> {
     FilterState filter,
   ) {
     if (!filter.hasAnyFilter) return list;
+    final now = DateTime.now();
     return list.where((t) {
-      if (filter.isAlwaysOpen && !_isAlwaysOpen(t)) return false;
+      if (filter.isAlwaysOpen && !OpeningHours.of(t).isAllDay) return false;
       if (filter.hasBaby && t.babyYn != 'Y') return false;
       if (filter.hasDisabled && t.unusualYn != 'Y') return false;
       if (filter.hasCctv && t.cctvYn != 'Y') return false;
@@ -200,51 +202,13 @@ class MapNotifier extends StateNotifier<MapState> {
       if (filter.toiletType != null && t.toiletType != filter.toiletType) {
         return false;
       }
-      if (filter.isOperatingNow && !_isOperatingNow(t)) return false;
+      // 시간 미확인은 뺀다. 필터를 켠 사람은 지금 열린 곳만 찾는다.
+      if (filter.isOperatingNow &&
+          OpeningHours.of(t).statusAt(now) != OperatingStatus.open) {
+        return false;
+      }
       return true;
     }).toList();
-  }
-
-  bool _isAlwaysOpen(ToiletModel t) {
-    if (t.openTime == '상시') return true;
-    if (t.openTime == '00:00' &&
-        (t.closeTime == '00:00' || t.closeTime == '24:00')) {
-      return true;
-    }
-    return false;
-  }
-
-  bool _isOperatingNow(ToiletModel t) {
-    if (t.openYn == 'Y') return true;
-    if (t.openTime == '상시') return true;
-
-    final open = _parseMinutes(t.openTime);
-    final close = _parseMinutes(t.closeTime);
-    if (open == null || close == null) return false;
-
-    final now = DateTime.now();
-    final nowMin = now.hour * 60 + now.minute;
-
-    if (open == 0 && close == 0) return true; // 00:00~00:00 = 24시간
-
-    if (close > open) {
-      return nowMin >= open && nowMin < close;
-    } else {
-      return nowMin >= open || nowMin < close;
-    }
-  }
-
-  int? _parseMinutes(String? timeStr) {
-    if (timeStr == null) return null;
-    try {
-      final parts = timeStr.split(':');
-      final hour = int.parse(parts[0]);
-      final minute = int.parse(parts[1]);
-      if (hour == 24) return 0;
-      return hour * 60 + minute;
-    } catch (_) {
-      return null;
-    }
   }
 }
 
