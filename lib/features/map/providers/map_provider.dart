@@ -90,6 +90,12 @@ class MapState {
   final FilterState filterState;
   final ({double latitude, double longitude})? loadedCenter;
 
+  /// "운영중" 필터에서 다른 조건은 모두 맞지만 시간만 미확인이라 빠진 곳.
+  final List<ToiletModel> unknownHoursList;
+
+  /// 운영중인 곳이 없어 [unknownHoursList] 를 대신 보여 주는 중인지.
+  final bool showingUnknownHours;
+
   const MapState({
     this.toiletList = const [],
     this.filteredToiletList = const [],
@@ -98,7 +104,15 @@ class MapState {
     this.selectedToilet,
     this.filterState = const FilterState(),
     this.loadedCenter,
+    this.unknownHoursList = const [],
+    this.showingUnknownHours = false,
   });
+
+  /// "시간 미확인 N곳도 보기"로 제안할 수. 0이면 제안하지 않는다.
+  int get unknownHoursOffer =>
+      !showingUnknownHours && filteredToiletList.isEmpty
+      ? unknownHoursList.length
+      : 0;
 
   MapState copyWith({
     List<ToiletModel>? toiletList,
@@ -108,6 +122,8 @@ class MapState {
     ToiletModel? selectedToilet,
     FilterState? filterState,
     ({double latitude, double longitude})? loadedCenter,
+    List<ToiletModel>? unknownHoursList,
+    bool? showingUnknownHours,
     bool clearError = false,
     bool clearSelectedToilet = false,
   }) {
@@ -121,6 +137,8 @@ class MapState {
           : (selectedToilet ?? this.selectedToilet),
       filterState: filterState ?? this.filterState,
       loadedCenter: loadedCenter ?? this.loadedCenter,
+      unknownHoursList: unknownHoursList ?? this.unknownHoursList,
+      showingUnknownHours: showingUnknownHours ?? this.showingUnknownHours,
     );
   }
 }
@@ -130,7 +148,11 @@ class MapState {
 class MapNotifier extends StateNotifier<MapState> {
   final ToiletRepository _repository;
 
-  MapNotifier(this._repository) : super(const MapState());
+  final DateTime Function() _now;
+
+  MapNotifier(this._repository, {DateTime Function() now = DateTime.now})
+    : _now = now,
+      super(const MapState());
 
   /// 마지막 요청 번호. 늦게 도착한 이전 요청 결과는 버린다.
   int _requestSeq = 0;
@@ -143,10 +165,16 @@ class MapNotifier extends StateNotifier<MapState> {
           .getToiletList(latitude: lat, longitude: lng, distance: distance)
           .timeout(kToiletRequestTimeout);
       if (!mounted || seq != _requestSeq) return;
-      final filtered = _applyFilterToList(list, state.filterState);
+      final (matched, unknown) = _applyFilterToList(list, state.filterState);
+      // 지도를 옮겨도 운영중인 곳이 계속 없으면 미확인 보기를 이어 간다.
+      // (겹친 핀을 확대해 보는 동안 핀이 사라지지 않게)
+      final keepUnknown =
+          state.showingUnknownHours && matched.isEmpty && unknown.isNotEmpty;
       state = state.copyWith(
         toiletList: list,
-        filteredToiletList: filtered,
+        filteredToiletList: keepUnknown ? unknown : matched,
+        unknownHoursList: unknown,
+        showingUnknownHours: keepUnknown,
         isLoading: false,
         loadedCenter: (latitude: lat, longitude: lng),
       );
@@ -170,11 +198,30 @@ class MapNotifier extends StateNotifier<MapState> {
   }
 
   void applyFilter(FilterState filterState) {
-    final filtered = _applyFilterToList(state.toiletList, filterState);
+    final (matched, unknown) = _applyFilterToList(
+      state.toiletList,
+      filterState,
+    );
     state = state.copyWith(
       filterState: filterState,
-      filteredToiletList: filtered,
+      filteredToiletList: matched,
+      unknownHoursList: unknown,
+      showingUnknownHours: false,
     );
+  }
+
+  /// 운영중인 곳이 없을 때 시간 미확인인 곳을 보여 준다.
+  void showUnknownHours() {
+    if (state.unknownHoursOffer == 0) return;
+    state = state.copyWith(
+      filteredToiletList: state.unknownHoursList,
+      showingUnknownHours: true,
+    );
+  }
+
+  /// 다시 운영중인 곳만 본다.
+  void hideUnknownHours() {
+    if (state.showingUnknownHours) applyFilter(state.filterState);
   }
 
   void selectToilet(ToiletModel toilet) {
@@ -187,28 +234,34 @@ class MapNotifier extends StateNotifier<MapState> {
 
   // ──────────────── 필터 적용 로직 ────────────────────────────────
 
-  List<ToiletModel> _applyFilterToList(
+  /// (필터에 맞는 곳, 다른 조건은 맞지만 운영시간만 미확인인 곳)
+  (List<ToiletModel>, List<ToiletModel>) _applyFilterToList(
     List<ToiletModel> list,
     FilterState filter,
   ) {
-    if (!filter.hasAnyFilter) return list;
-    final now = DateTime.now();
-    return list.where((t) {
-      if (filter.isAlwaysOpen && !OpeningHours.of(t).isAllDay) return false;
-      if (filter.hasBaby && t.babyYn != 'Y') return false;
-      if (filter.hasDisabled && t.unusualYn != 'Y') return false;
-      if (filter.hasCctv && t.cctvYn != 'Y') return false;
-      if (filter.hasAlarm && t.alarmYn != 'Y') return false;
+    if (!filter.hasAnyFilter) return (list, const []);
+    final now = _now();
+    final matched = <ToiletModel>[];
+    final unknown = <ToiletModel>[];
+    for (final t in list) {
+      final hours = OpeningHours.of(t);
+      if (filter.isAlwaysOpen && !hours.isAllDay) continue;
+      if (filter.hasBaby && t.babyYn != 'Y') continue;
+      if (filter.hasDisabled && t.unusualYn != 'Y') continue;
+      if (filter.hasCctv && t.cctvYn != 'Y') continue;
+      if (filter.hasAlarm && t.alarmYn != 'Y') continue;
       if (filter.toiletType != null && t.toiletType != filter.toiletType) {
-        return false;
+        continue;
       }
       // 시간 미확인은 뺀다. 필터를 켠 사람은 지금 열린 곳만 찾는다.
-      if (filter.isOperatingNow &&
-          OpeningHours.of(t).statusAt(now) != OperatingStatus.open) {
-        return false;
+      final status = hours.statusAt(now);
+      if (!filter.isOperatingNow || status == OperatingStatus.open) {
+        matched.add(t);
+      } else if (status == OperatingStatus.unknown) {
+        unknown.add(t);
       }
-      return true;
-    }).toList();
+    }
+    return (matched, unknown);
   }
 }
 

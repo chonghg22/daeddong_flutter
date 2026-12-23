@@ -20,6 +20,7 @@ import 'package:daeddong/features/map/presentation/first_run_card.dart';
 import 'package:daeddong/features/map/presentation/marker_diff.dart';
 import 'package:daeddong/features/map/providers/map_provider.dart';
 import 'package:daeddong/features/map/presentation/public_map_load_gate.dart';
+import 'package:daeddong/features/map/presentation/unknown_hours_cards.dart';
 import 'package:daeddong/features/my_toilets/my_toilet.dart';
 import 'package:daeddong/features/my_toilets/my_toilet_detail.dart';
 import 'package:daeddong/features/my_toilets/my_toilet_editor.dart';
@@ -88,10 +89,14 @@ class _MapScreenState extends ConsumerState<MapScreen> {
       (prev, filtered) {
         _updateMarkers(filtered);
         if (!mounted) return;
+        final state = ref.read(mapProvider);
+        // 카드로 0건을 안내하는 동안에는 같은 안내를 겹쳐 띄우지 않는다.
         if (filtered.isEmpty &&
             prev != null &&
             prev.isNotEmpty &&
-            ref.read(mapProvider).filterState.hasAnyFilter) {
+            state.filterState.hasAnyFilter &&
+            state.unknownHoursOffer == 0 &&
+            _firstRunStage == _FirstRunStage.hidden) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
               content: Text('조건에 맞는 화장실이 없어요'),
@@ -897,6 +902,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
 
   Widget _buildFirstRunEmpty(MapState state, FirstRunSource source) {
     _reportFirstRunResultOnFrame(source, FirstRunOutcome.empty);
+    if (state.unknownHoursOffer > 0) return _buildNoOpenToiletCard(state);
     final filtered = state.filterState.hasAnyFilter;
     final canZoomOut = _currentZoom >= 13;
     return FirstRunCard(
@@ -920,6 +926,22 @@ class _MapScreenState extends ConsumerState<MapScreen> {
           ? _zoomOutForFirstRun
           : _dismissFirstRun,
       onClose: _dismissFirstRun,
+    );
+  }
+
+  /// 운영중인 곳은 없지만 시간 미확인인 곳이 있을 때. 첫 실행 카드로도 쓴다.
+  Widget _buildNoOpenToiletCard(MapState state) {
+    final firstRun = _firstRunStage != _FirstRunStage.hidden;
+    return NoOpenToiletCard(
+      unknownCount: state.unknownHoursOffer,
+      onShowUnknown: () {
+        // 첫 실행 카드가 미확인인 곳을 추천하지 않도록 먼저 닫는다.
+        if (firstRun) _dismissFirstRun();
+        ref.read(mapProvider.notifier).showUnknownHours();
+      },
+      onClearFilter: () =>
+          ref.read(mapProvider.notifier).applyFilter(const FilterState()),
+      onClose: firstRun ? _dismissFirstRun : null,
     );
   }
 
@@ -1002,18 +1024,30 @@ class _MapScreenState extends ConsumerState<MapScreen> {
             child: _buildFilterChipBar(mapState.filterState),
           ),
 
-          // ── 로딩 인디케이터 ──
-          if (mapState.isLoading && !showFirstRun)
+          // ── 시간 미확인 보기 표시 · 로딩 인디케이터 ──
+          if (!showFirstRun)
             Positioned(
               top: topPadding + _kFilterBarHeight + 8,
-              left: 0,
-              right: 0,
-              child: const Center(
-                child: SizedBox(
-                  width: 24,
-                  height: 24,
-                  child: CircularProgressIndicator(strokeWidth: 2.5),
-                ),
+              left: 16,
+              right: 16,
+              child: Column(
+                children: [
+                  if (mapState.showingUnknownHours) ...[
+                    UnknownHoursNotice(
+                      count: mapState.filteredToiletList.length,
+                      onShowOpenOnly: ref
+                          .read(mapProvider.notifier)
+                          .hideUnknownHours,
+                    ),
+                    const SizedBox(height: 8),
+                  ],
+                  if (mapState.isLoading)
+                    const SizedBox(
+                      width: 24,
+                      height: 24,
+                      child: CircularProgressIndicator(strokeWidth: 2.5),
+                    ),
+                ],
               ),
             ),
 
@@ -1051,6 +1085,16 @@ class _MapScreenState extends ConsumerState<MapScreen> {
                   ),
                 ),
               ),
+            ),
+
+          if (mapState.unknownHoursOffer > 0 &&
+              mapState.error == null &&
+              !showFirstRun)
+            Positioned(
+              bottom: bannerHeight + 78,
+              left: 16,
+              right: 16,
+              child: _buildNoOpenToiletCard(mapState),
             ),
 
           if (showFirstRun)
