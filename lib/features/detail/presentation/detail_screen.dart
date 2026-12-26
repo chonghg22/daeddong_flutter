@@ -79,7 +79,8 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
     try {
       await ref.read(favoritesProvider.notifier).removeFavorite(widget.seq);
       if (!mounted) return;
-      _leave();
+      // 지우는 사이 뒤로 갔으면 이미 돌아간 화면을 또 옮기지 않는다.
+      if (ModalRoute.of(context)?.isCurrent ?? true) _leave();
       messenger.showSnackBar(
         const SnackBar(content: Text('즐겨찾기에서 지웠어요.')),
       );
