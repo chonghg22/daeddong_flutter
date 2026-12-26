@@ -21,6 +21,7 @@ import 'package:daeddong/features/map/presentation/first_run_card.dart';
 import 'package:daeddong/features/map/presentation/first_run_pick.dart';
 import 'package:daeddong/features/map/presentation/marker_diff.dart';
 import 'package:daeddong/features/map/providers/map_provider.dart';
+import 'package:daeddong/features/map/providers/open_session.dart';
 import 'package:daeddong/features/map/presentation/public_map_load_gate.dart';
 import 'package:daeddong/features/map/presentation/unknown_hours_cards.dart';
 import 'package:daeddong/features/my_toilets/my_toilet.dart';
@@ -33,7 +34,9 @@ import 'package:daeddong/features/my_toilets/my_toilets_store.dart';
 const double _kFilterBarHeight = 52.0;
 final _initialMapSeenProvider = StateProvider<bool>((ref) => false);
 
-enum _FirstRunStage { hidden, intro, locating, browse, nearby }
+/// 안내 카드의 단계. [returning] 은 두 번째 실행부터 뜨는 가까운 화장실 카드이고,
+/// 나머지는 첫 실행 안내다. 한 자리를 함께 써서 둘이 같이 뜨지 않는다.
+enum _FirstRunStage { hidden, intro, locating, browse, nearby, returning }
 
 class MapScreen extends ConsumerStatefulWidget {
   const MapScreen({
@@ -64,6 +67,18 @@ class _MapScreenState extends ConsumerState<MapScreen> {
   bool _locationUnavailable = false;
   PermissionStatus? _locationPermission;
   NLatLng? _nearbyOrigin;
+
+  /// 앱에 돌아와 위치를 다시 찾는 중인지. 그동안 [_FirstRunStage.returning] 카드는
+  /// 이전 추천 대신 찾는 중이라고 보여 준다.
+  bool _relocating = false;
+
+  /// 앱에 돌아왔을 때 다른 화면이 열려 있어 미룬 위치 찾기. 값은 새로 연 것으로 볼지.
+  bool? _pendingRevisit;
+  ProviderSubscription<AppReturn>? _appReturnSubscription;
+
+  /// 앱이 지도를 옮기는 중인 횟수.
+  int _autoMoves = 0;
+  final _reportedReturnResults = <FirstRunOutcome>{};
   late final AppLifecycleListener _lifecycleListener;
 
   NLatLng _currentCameraPosition = const NLatLng(
@@ -109,6 +124,10 @@ class _MapScreenState extends ConsumerState<MapScreen> {
   @override
   void initState() {
     super.initState();
+    _appReturnSubscription = ref.listenManual(
+      openSessionProvider,
+      (_, next) => _onAppReturn(next.reopened),
+    );
     _lifecycleListener = AppLifecycleListener(onResume: _onResume);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) unawaited(_initializeLocation());
@@ -163,6 +182,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     _loadDebounce?.cancel();
     _filteredListSubscription?.close();
     _errorSubscription?.close();
+    _appReturnSubscription?.close();
     _myToiletsSubscription?.close();
     super.dispose();
   }
@@ -181,6 +201,8 @@ class _MapScreenState extends ConsumerState<MapScreen> {
       _locationPermission = current;
       if (firstLaunch) _firstRunStage = _FirstRunStage.intro;
     });
+    // 첫 실행 안내를 본 동안에는 그 안내를 닫은 뒤에도 띄우지 않는다.
+    if (firstLaunch) _session.cardDone = true;
     final approximate = await _hasOnlyApproximate(current);
     if (!mounted) return;
     if (current.isGranted || approximate) {
@@ -240,7 +262,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
       setState(() => _locationPermission = status);
       if (usable) {
         await _moveToCurrentLocation(requested: true, approximate: approximate);
-      } else if (_firstRunStage != _FirstRunStage.hidden) {
+      } else if (_isFirstRun) {
         _browseMap();
       }
     } finally {
@@ -268,6 +290,130 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     }
   }
 
+  OpenSession get _session => ref.read(openSessionProvider.notifier);
+
+  /// 요약 시트, 상세, 제보, 내 화장실처럼 지도를 덮은 화면이 없는지. 상세처럼 바깥
+  /// Navigator 에 뜬 화면도 봐야 해서 위로 올라가며 확인한다.
+  bool get _isOnTop {
+    for (BuildContext? c = context; c != null;) {
+      final route = ModalRoute.of(c);
+      if (route == null) break;
+      if (!route.isCurrent) return false;
+      c = route.navigator?.context;
+    }
+    return true;
+  }
+
+  /// 오래 떠났다가 돌아왔을 때. 다른 곳으로 옮겨 갔을 수 있어 이전 추천을 바로 숨긴다.
+  void _onAppReturn(bool reopened) {
+    // 설정에 다녀온 것은 [_checkSettingsResult] 가 이어서 처리한다.
+    if (_waitingForSettings) return;
+    final recommending =
+        _firstRunStage == _FirstRunStage.nearby ||
+        _firstRunStage == _FirstRunStage.returning;
+    if (recommending) {
+      setState(() {
+        if (_firstRunStage == _FirstRunStage.nearby) {
+          _firstRunStage = _FirstRunStage.locating;
+        } else {
+          _relocating = true;
+        }
+      });
+    } else if (!reopened ||
+        _firstRunStage == _FirstRunStage.intro ||
+        _firstRunStage == _FirstRunStage.locating) {
+      return;
+    }
+    unawaited(_revisit(reopened));
+  }
+
+  /// 돌아온 뒤 위치를 다시 찾는다. 다른 화면이 열려 있으면 그 화면을 닫을 때까지 미룬다.
+  Future<void> _revisit(bool reopened) async {
+    if (!_isOnTop) {
+      _pendingRevisit = reopened || (_pendingRevisit ?? false);
+      return;
+    }
+    _pendingRevisit = null;
+    final gestures = _gestures;
+    final status = await Permission.location.status;
+    final approximate = await _hasOnlyApproximate(status);
+    if (!mounted) return;
+    _locationPermission = status;
+    if (!status.isGranted && !approximate) {
+      if (_firstRunStage == _FirstRunStage.locating) _browseMap();
+      if (_relocating) _dismissFirstRun();
+      return;
+    }
+    if (gestures != _gestures) return;
+    if (reopened) {
+      _reportedReturnResults.clear();
+      _session.cardDone = !approximate;
+      setState(() {
+        _relocating = !approximate;
+        _firstRunStage = approximate
+            ? _FirstRunStage.hidden
+            : _FirstRunStage.returning;
+      });
+    } else if (!_relocating && _firstRunStage != _FirstRunStage.locating) {
+      return; // 그사이 카드를 닫았다.
+    }
+    await _moveToCurrentLocation(approximate: approximate, revisit: true);
+  }
+
+  /// 지도를 덮었던 화면이 닫힌 뒤. 시트에서 상세로 넘어가는 사이를 피해 잠시 기다린다.
+  void _onCoverClosed() {
+    if (_pendingRevisit == null) return;
+    Timer(const Duration(milliseconds: 300), () {
+      final reopened = _pendingRevisit;
+      if (mounted && reopened != null) unawaited(_revisit(reopened));
+    });
+  }
+
+  bool get _isFirstRun =>
+      _firstRunStage != _FirstRunStage.hidden &&
+      _firstRunStage != _FirstRunStage.returning;
+
+  /// 두 번째 실행부터 현재 위치를 찾으면 카드를 띄운다. 한 번 연 동안 한 번만 띄우고,
+  /// 떠 있는 동안 다시 찾으면 위치만 바꾼다.
+  void _showReturnCard(NLatLng origin, {required bool approximate}) {
+    final showing = _firstRunStage == _FirstRunStage.returning;
+    // 대략적인 위치로는 가장 가까운 곳과 거리를 말할 수 없다.
+    if (approximate) {
+      if (showing) _dismissFirstRun();
+      return;
+    }
+    if (!showing) {
+      if (_firstRunStage != _FirstRunStage.hidden || _session.cardDone) {
+        return;
+      }
+      _session.cardDone = true;
+    }
+    setState(() {
+      _nearbyOrigin = origin;
+      _relocating = false;
+      _firstRunStage = _FirstRunStage.returning;
+    });
+  }
+
+  /// 묶음 핀을 눌러 확대하는 것처럼 손짓 없이도 지도가 현재 위치를 떠난다. 그대로 두면
+  /// 카드가 현재 위치의 목록을 끝없이 기다린다.
+  void _leaveNearbyIfMoved() {
+    final origin = _nearbyOrigin;
+    if (_autoMoves > 0 ||
+        origin == null ||
+        Geolocator.distanceBetween(
+              origin.latitude,
+              origin.longitude,
+              _currentCameraPosition.latitude,
+              _currentCameraPosition.longitude,
+            ) <=
+            25) {
+      return;
+    }
+    if (_firstRunStage == _FirstRunStage.nearby) _browseMap();
+    if (_firstRunStage == _FirstRunStage.returning) _dismissFirstRun();
+  }
+
   void _browseMap() {
     setState(() => _firstRunStage = _FirstRunStage.browse);
   }
@@ -279,15 +425,20 @@ class _MapScreenState extends ConsumerState<MapScreen> {
   }
 
   void _dismissFirstRun() {
-    setState(() => _firstRunStage = _FirstRunStage.hidden);
+    setState(() {
+      _relocating = false;
+      _firstRunStage = _FirstRunStage.hidden;
+    });
   }
 
-  /// [requested] 는 사용자가 직접 눌렀는지, [approximate] 는 대략적인 위치만 받는지.
+  /// [requested] 는 사용자가 직접 눌렀는지, [approximate] 는 대략적인 위치만 받는지,
+  /// [revisit] 은 앱에 돌아와 다시 찾는 것인지.
   Future<void> _moveToCurrentLocation({
     bool requested = false,
     bool approximate = false,
+    bool revisit = false,
   }) async {
-    final showNearby = _firstRunStage != _FirstRunStage.hidden;
+    final showNearby = _isFirstRun;
     final gestures = _gestures;
     if (showNearby) {
       setState(() {
@@ -303,7 +454,8 @@ class _MapScreenState extends ConsumerState<MapScreen> {
       }
 
       // 저장된 위치는 기존 지도 이동에만 쓰고, 가까운 화장실은 현재 위치로 계산한다.
-      if (!showNearby) {
+      // 카드가 떠 있으면 지도가 이미 근처라, 새 위치를 찾은 뒤에만 옮긴다.
+      if (!revisit && _firstRunStage == _FirstRunStage.hidden) {
         final last = await Geolocator.getLastKnownPosition().timeout(
           const Duration(seconds: 2),
           onTimeout: () => null,
@@ -319,6 +471,20 @@ class _MapScreenState extends ConsumerState<MapScreen> {
               ? _firstRunStage != _FirstRunStage.locating
               : !requested && gestures != _gestures)) {
         return;
+      }
+      if (revisit) {
+        // 찾는 동안 카드를 닫았으면 지도도 그대로 둔다.
+        if (!showNearby && !approximate && !_relocating) return;
+        if (!_isOnTop) {
+          _pendingRevisit = false;
+          return;
+        }
+      }
+      if (!showNearby) {
+        _showReturnCard(
+          NLatLng(position.latitude, position.longitude),
+          approximate: approximate,
+        );
       }
       await _moveCamera(position.latitude, position.longitude);
       if (mounted && _firstRunStage == _FirstRunStage.locating) {
@@ -341,7 +507,12 @@ class _MapScreenState extends ConsumerState<MapScreen> {
   void _onLocationUnavailable(bool showNearby) {
     if (!mounted) return;
     if (!showNearby) {
-      _showSnackBar('현재 위치를 확인하지 못했어요.');
+      if (_relocating) {
+        // 이전 추천을 남기지 않는다. 사용자가 닫은 것은 아니라 다시 찾으면 띄운다.
+        _dismissFirstRun();
+        _session.cardDone = false;
+      }
+      if (_isOnTop) _showSnackBar('현재 위치를 확인하지 못했어요.');
     } else if (_firstRunStage == _FirstRunStage.locating) {
       Analytics.instance.firstRunResult(
         FirstRunSource.gps,
@@ -364,9 +535,14 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     }
     _currentCameraPosition = latLng;
     _currentZoom = 15;
-    await _mapController?.updateCamera(
-      NCameraUpdate.withParams(target: latLng, zoom: 15),
-    );
+    _autoMoves++;
+    try {
+      await _mapController?.updateCamera(
+        NCameraUpdate.withParams(target: latLng, zoom: 15),
+      );
+    } finally {
+      _autoMoves--;
+    }
   }
 
   // ─────────────────────── 화장실 데이터 로드 ────────────────────────
@@ -395,6 +571,8 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     if (_firstRunStage == _FirstRunStage.nearby ||
         _firstRunStage == _FirstRunStage.locating) {
       _browseMap();
+    } else if (_firstRunStage == _FirstRunStage.returning) {
+      _dismissFirstRun();
     }
   }
 
@@ -413,6 +591,11 @@ class _MapScreenState extends ConsumerState<MapScreen> {
 
     _currentCameraPosition = cameraPosition.target;
     _currentZoom = cameraPosition.zoom;
+    _leaveNearbyIfMoved();
+    // 묶음 핀으로 자리를 옮겼으면 처음 자리가 아니라 옮긴 자리의 결과를 기다린다.
+    if (_browseTarget != null && _autoMoves == 0) {
+      _browseTarget = _currentCameraPosition;
+    }
 
     if (!_mapReady) {
       _mapReady = true;
@@ -439,6 +622,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     } finally {
       _publicLoads.resume();
       unawaited(_resumePublicMap());
+      _onCoverClosed();
     }
   }
 
@@ -629,14 +813,21 @@ class _MapScreenState extends ConsumerState<MapScreen> {
             ? null
             : () {
                 Navigator.pop(ctx);
-                context.push('/detail/${toilet.seq}');
+                unawaited(
+                  context
+                      .push('/detail/${toilet.seq}')
+                      .whenComplete(_onCoverClosed),
+                );
               },
         onNavigateTap: () {
           Navigator.pop(ctx);
           _showNavigationDialog(toilet);
         },
       ),
-    ).whenComplete(() => ref.read(mapProvider.notifier).clearSelection());
+    ).whenComplete(() {
+      _onCoverClosed();
+      ref.read(mapProvider.notifier).clearSelection();
+    });
   }
 
   void _showNavigationDialog(ToiletModel toilet) {
@@ -662,7 +853,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
           ),
         ],
       ),
-    );
+    ).whenComplete(_onCoverClosed);
   }
 
   Future<void> _launchNaverMap(ToiletModel toilet) async {
@@ -738,7 +929,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
         initialFilter: currentFilter,
         onApply: (filter) => ref.read(mapProvider.notifier).applyFilter(filter),
       ),
-    );
+    ).whenComplete(_onCoverClosed);
   }
 
   // ─────────────────────── 필터 칩 바 ──────────────────────────────
@@ -864,10 +1055,24 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     FirstRunSource source,
     FirstRunOutcome outcome,
   ) {
+    final returning = _firstRunStage == _FirstRunStage.returning;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) Analytics.instance.firstRunResult(source, outcome);
+      if (!mounted) return;
+      if (!returning) {
+        Analytics.instance.firstRunResult(source, outcome);
+      } else if (_reportedReturnResults.add(outcome)) {
+        Analytics.instance.nearbyCard(outcome.value);
+      }
     });
   }
+
+  /// 두 번째 실행부터 뜬 카드이면 누른 버튼을 기록한다. 첫 실행 카드는 기록하지 않는다.
+  VoidCallback _cardAction(String action, VoidCallback run) => () {
+    if (_firstRunStage == _FirstRunStage.returning) {
+      Analytics.instance.nearbyAction(action);
+    }
+    run();
+  };
 
   /// 지금 목록이 [target] 주변을 불러온 결과인지.
   bool _isLoadedAt(NLatLng target, MapState state) {
@@ -938,16 +1143,26 @@ class _MapScreenState extends ConsumerState<MapScreen> {
           onClose: _dismissFirstRun,
         );
       case _FirstRunStage.nearby:
+      case _FirstRunStage.returning:
+        if (_relocating) {
+          return FirstRunCard(
+            icon: Icons.my_location,
+            title: '현재 위치를 찾는 중이에요',
+            description: '지도를 움직여 다른 지역을 먼저 볼 수도 있어요.',
+            loading: true,
+            onClose: _cardAction('close', _dismissFirstRun),
+          );
+        }
         final origin = _nearbyOrigin!;
         if (state.isLoading || !_isLoadedAt(origin, state)) {
           return FirstRunCard(
             icon: Icons.wc_rounded,
             title: '근처 화장실을 찾는 중이에요',
             description: '현재 위치 주변의 화장실 정보를 불러오고 있어요.',
-            secondaryLabel: '지도에서 찾기',
+            secondaryLabel: _isFirstRun ? '지도에서 찾기' : null,
             onSecondary: _browseMap,
             loading: true,
-            onClose: _dismissFirstRun,
+            onClose: _cardAction('close', _dismissFirstRun),
           );
         }
         if (state.error != null) return _buildFirstRunError(FirstRunSource.gps);
@@ -975,10 +1190,16 @@ class _MapScreenState extends ConsumerState<MapScreen> {
               : '운영시간 미확인 · 직선거리 약 $distanceLabel',
           primaryLabel: '길 안내',
           primaryIcon: Icons.directions_outlined,
-          onPrimary: () => _showNavigationDialog(toilet),
+          onPrimary: _cardAction(
+            'directions',
+            () => _showNavigationDialog(toilet),
+          ),
           secondaryLabel: '화장실 정보',
-          onSecondary: () => _showToiletBottomSheet(toilet),
-          onClose: _dismissFirstRun,
+          onSecondary: _cardAction(
+            'info',
+            () => _showToiletBottomSheet(toilet),
+          ),
+          onClose: _cardAction('close', _dismissFirstRun),
         );
     }
   }
@@ -1008,28 +1229,29 @@ class _MapScreenState extends ConsumerState<MapScreen> {
           ? Icons.filter_alt_off_outlined
           : Icons.zoom_out_map,
       onPrimary: filtered
-          ? () =>
-                ref.read(mapProvider.notifier).applyFilter(const FilterState())
+          ? _cardAction('clear_filter', _clearFilter)
           : canZoomOut
-          ? _zoomOutForFirstRun
-          : _dismissFirstRun,
-      onClose: _dismissFirstRun,
+          ? _cardAction('widen', _zoomOutForFirstRun)
+          : _cardAction('browse', _dismissFirstRun),
+      onClose: _cardAction('close', _dismissFirstRun),
     );
   }
+
+  void _clearFilter() =>
+      ref.read(mapProvider.notifier).applyFilter(const FilterState());
 
   /// 운영중인 곳은 없지만 시간 미확인인 곳이 있을 때. 첫 실행 카드로도 쓴다.
   Widget _buildNoOpenToiletCard(MapState state) {
     final firstRun = _firstRunStage != _FirstRunStage.hidden;
     return NoOpenToiletCard(
       unknownCount: state.unknownHoursOffer,
-      onShowUnknown: () {
+      onShowUnknown: _cardAction('show_unknown', () {
         // 첫 실행 카드가 미확인인 곳을 추천하지 않도록 먼저 닫는다.
         if (firstRun) _dismissFirstRun();
         ref.read(mapProvider.notifier).showUnknownHours();
-      },
-      onClearFilter: () =>
-          ref.read(mapProvider.notifier).applyFilter(const FilterState()),
-      onClose: firstRun ? _dismissFirstRun : null,
+      }),
+      onClearFilter: _cardAction('clear_filter', _clearFilter),
+      onClose: firstRun ? _cardAction('close', _dismissFirstRun) : null,
     );
   }
 
@@ -1041,8 +1263,11 @@ class _MapScreenState extends ConsumerState<MapScreen> {
       description: '연결을 확인하고 다시 시도해 주세요.',
       primaryLabel: '다시 시도',
       primaryIcon: Icons.refresh,
-      onPrimary: () => _loadToilets(_currentCameraPosition, _currentZoom),
-      onClose: _dismissFirstRun,
+      onPrimary: _cardAction(
+        'retry',
+        () => _loadToilets(_currentCameraPosition, _currentZoom),
+      ),
+      onClose: _cardAction('close', _dismissFirstRun),
     );
   }
 

@@ -17,7 +17,7 @@
 | first_run_choice | 새 설치의 첫 지도 안내에서 처음 선택할 때 1회 | `choice` use_location/browse_map |
 | first_run_result | 첫 실행에 탐색 방식별로 처음 노출된 조회 결과 또는 GPS 확인 실패 | `source` gps/map, `result` found/empty/error/location_unavailable, `elapsed` 첫 선택 이후 시간 구간(선택 없이 위치가 이미 허용된 경우 앱 시작 기준) |
 | map_first_load | 실행 후 첫 화장실 목록 결과(1회) | `result` success/fail, `time` <1s·1-2s·2-3s·3-5s·5-10s·10s+ (앱 시작부터), `count` 0·1-9·10-49·50-99·100+ 또는 `error` network/other |
-| nearby_card | 두 번째 실행부터 현재 위치를 찾은 뒤 뜨는 가까운 화장실 카드의 결과(실행마다 결과별 1회) | `result` found/empty/error |
+| nearby_card | 두 번째 실행부터 현재 위치를 찾은 뒤 뜨는 가까운 화장실 카드의 결과(앱을 열 때마다 결과별 1회. 새로 켜거나 30분 이상 떠났다 돌아오면 새로 연 것으로 센다) | `result` found/empty/error |
 | nearby_action | 그 카드에서 누른 버튼. 지도를 움직여 사라진 것은 기록하지 않음 | `action` directions/info/widen/clear_filter/show_unknown/retry/browse/close |
 | marker_tap | 지도 마커 탭 | 없음 |
 | detail_view | 상세 화면 열림 | 없음 |

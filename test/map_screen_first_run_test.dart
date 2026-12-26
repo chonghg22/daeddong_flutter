@@ -1,3 +1,4 @@
+import 'package:flutter_naver_map/flutter_naver_map.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:daeddong/data/models/toilet_model.dart';
@@ -68,5 +69,18 @@ void main() {
     await _findNearby(tester, const []);
     expect(find.text('이 범위에 화장실이 없어요'), findsOneWidget);
     expect(find.text('범위 넓히기'), findsOneWidget);
+  });
+
+  testWidgets('묶음 핀을 눌러 지도가 옮겨지면 끝없이 찾는 중으로 남지 않는다', (tester) async {
+    final harness = await _findNearby(tester, [_open]);
+    harness.controller.camera = const NCameraPosition(
+      target: NLatLng(_lat + 0.002, _lng),
+      zoom: 17,
+    );
+    harness.map.onCameraChange!(NCameraUpdateReason.developer, true);
+    harness.map.onCameraIdle!();
+    await harness.settle();
+    expect(find.text('근처 화장실을 찾는 중이에요'), findsNothing);
+    expect(find.text('지도에서 화장실 찾기'), findsOneWidget);
   });
 }

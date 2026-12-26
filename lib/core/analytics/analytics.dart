@@ -43,6 +43,8 @@ enum FirstRunOutcome {
 /// | first_run_choice | choice(use_location/browse_map) |
 /// | first_run_result | source(gps/map), result, elapsed(구간) |
 /// | map_first_load | result(success/fail), time(구간), count(구간) 또는 error(network/other) |
+/// | nearby_card | result(found/empty/error) |
+/// | nearby_action | action(directions/info/widen/clear_filter/show_unknown/retry/browse/close) |
 /// | marker_tap | - |
 /// | detail_view | - |
 /// | directions | app(naver/kakao) |
@@ -229,6 +231,13 @@ class Analytics {
       if (!success) 'error': networkError ? 'network' : 'other',
     });
   }
+
+  /// 두 번째 실행부터 뜨는 가까운 화장실 카드의 결과: found / empty / error.
+  void nearbyCard(String result) => _track('nearby_card', {'result': result});
+
+  /// 그 카드에서 누른 버튼.
+  void nearbyAction(String action) =>
+      _track('nearby_action', {'action': action});
 
   void markerTap() => _track('marker_tap');
 
