@@ -3,7 +3,11 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:daeddong/data/models/toilet_model.dart';
 
 class ToiletRemoteDataSource {
-  SupabaseClient get _supabase => Supabase.instance.client;
+  final SupabaseClient? _client;
+
+  ToiletRemoteDataSource([this._client]);
+
+  SupabaseClient get _supabase => _client ?? Supabase.instance.client;
 
   Future<List<ToiletModel>> getToiletList({
     required double latitude,
@@ -33,7 +37,8 @@ class ToiletRemoteDataSource {
         .from('toilet')
         .select()
         .eq('seq', seq)
-        .single();
+        .maybeSingle();
+    if (result == null) throw ToiletNotFoundException(seq);
 
     return ToiletModel.fromJson(result);
   }
