@@ -59,10 +59,14 @@ class FirstRunCard extends StatelessWidget {
                 ),
                 const SizedBox(width: 12),
                 Expanded(
-                  child: Text(
-                    title,
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w800,
+                  // 찾는 중 → 결과로 바뀌면 화면 읽기 프로그램이 읽어 준다.
+                  child: Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      title,
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w800,
+                      ),
                     ),
                   ),
                 ),

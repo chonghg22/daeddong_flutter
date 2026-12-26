@@ -77,6 +77,15 @@ class _MapScreenState extends ConsumerState<MapScreen> {
 
   Timer? _loadDebounce;
   final _publicLoads = PublicMapLoadGate();
+
+  /// 지도가 멈췄지만 아직 그 자리의 목록을 부르지 않았는지.
+  bool _loadPending = false;
+
+  /// 내 화장실 화면이 열려 있어 추천할 위치로 지도를 옮기지 못했는지.
+  bool _nearbyMovePending = false;
+
+  /// 손으로 지도를 움직인 횟수. 위치를 찾는 사이에 움직였는지 본다.
+  int _gestures = 0;
   ProviderSubscription<AsyncValue<List<MyToilet>>>? _myToiletsSubscription;
   final _personalMarkers = <String, NMarker>{};
   List<MyToilet>? _pendingPersonalMarkers;
@@ -159,15 +168,26 @@ class _MapScreenState extends ConsumerState<MapScreen> {
       _locationPermission = current;
       if (firstLaunch) _firstRunStage = _FirstRunStage.intro;
     });
-    if (current.isGranted) {
+    final approximate = await _hasOnlyApproximate(current);
+    if (!mounted) return;
+    if (current.isGranted || approximate) {
       Analytics.instance.locationPermission('granted', step: 'already');
-      await _moveToCurrentLocation();
+      await _moveToCurrentLocation(approximate: approximate);
     } else if (!firstLaunch) {
       Analytics.instance.locationPermission(
         current.isPermanentlyDenied ? 'permanently_denied' : 'denied',
         step: 'already',
       );
     }
+  }
+
+  /// Android 에서 "대략적인 위치"만 허용했는지. permission_handler 는 이때도 거부로
+  /// 알려 주지만 지도를 근처로 옮길 만큼의 위치는 받을 수 있다.
+  Future<bool> _hasOnlyApproximate(PermissionStatus status) async {
+    if (status.isGranted) return false;
+    final permission = await Geolocator.checkPermission();
+    return permission == LocationPermission.whileInUse ||
+        permission == LocationPermission.always;
   }
 
   Future<void> _requestLocation() async {
@@ -179,17 +199,21 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     try {
       var status = await Permission.location.status;
       if (!mounted) return;
-      if (status.isPermanentlyDenied) {
+      if (status.isPermanentlyDenied && !await _hasOnlyApproximate(status)) {
+        if (!mounted) return;
         setState(() => _locationPermission = status);
         _waitingForSettings = true;
         if (!await openAppSettings()) _waitingForSettings = false;
         return;
       }
       final alreadyGranted = status.isGranted;
+      // 대략적인 위치만 허용했으면 정확한 위치를 다시 묻는다. 막혔으면 창이 뜨지 않는다.
       if (!alreadyGranted) status = await Permission.location.request();
+      final approximate = await _hasOnlyApproximate(status);
       if (!mounted) return;
+      final usable = status.isGranted || approximate;
       Analytics.instance.locationPermission(
-        status.isGranted
+        usable
             ? 'granted'
             : status.isPermanentlyDenied
             ? 'permanently_denied'
@@ -197,8 +221,8 @@ class _MapScreenState extends ConsumerState<MapScreen> {
         step: alreadyGranted ? 'already' : 'requested',
       );
       setState(() => _locationPermission = status);
-      if (status.isGranted) {
-        await _moveToCurrentLocation();
+      if (usable) {
+        await _moveToCurrentLocation(requested: true, approximate: approximate);
       } else if (_firstRunStage != _FirstRunStage.hidden) {
         _browseMap();
       }
@@ -215,9 +239,12 @@ class _MapScreenState extends ConsumerState<MapScreen> {
 
   Future<void> _checkSettingsResult() async {
     final status = await Permission.location.status;
+    final approximate = await _hasOnlyApproximate(status);
     if (!mounted) return;
     setState(() => _locationPermission = status);
-    if (status.isGranted) await _moveToCurrentLocation();
+    if (status.isGranted || approximate) {
+      await _moveToCurrentLocation(requested: true, approximate: approximate);
+    }
   }
 
   void _browseMap() {
@@ -234,8 +261,13 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     setState(() => _firstRunStage = _FirstRunStage.hidden);
   }
 
-  Future<void> _moveToCurrentLocation() async {
+  /// [requested] 는 사용자가 직접 눌렀는지, [approximate] 는 대략적인 위치만 받는지.
+  Future<void> _moveToCurrentLocation({
+    bool requested = false,
+    bool approximate = false,
+  }) async {
     final showNearby = _firstRunStage != _FirstRunStage.hidden;
+    final gestures = _gestures;
     if (showNearby) {
       setState(() {
         _firstRunStage = _FirstRunStage.locating;
@@ -243,7 +275,8 @@ class _MapScreenState extends ConsumerState<MapScreen> {
       });
     }
     try {
-      if (!await Geolocator.isLocationServiceEnabled()) {
+      // 직접 눌렀으면 끄고 있어도 위치를 요청해, 켤 수 있는 시스템 팝업이 뜨게 한다.
+      if (!requested && !await Geolocator.isLocationServiceEnabled()) {
         _onLocationUnavailable(showNearby);
         return;
       }
@@ -254,16 +287,26 @@ class _MapScreenState extends ConsumerState<MapScreen> {
           const Duration(seconds: 2),
           onTimeout: () => null,
         );
-        if (last != null) await _moveCamera(last.latitude, last.longitude);
+        if (last != null && gestures == _gestures) {
+          await _moveCamera(last.latitude, last.longitude);
+        }
       }
 
       final position = await getCurrentPositionOnce();
       if (!mounted ||
-          (showNearby && _firstRunStage != _FirstRunStage.locating)) {
+          (showNearby
+              ? _firstRunStage != _FirstRunStage.locating
+              : gestures != _gestures)) {
         return;
       }
-      await _moveCamera(position.latitude, position.longitude);
+      final moved = await _moveCamera(position.latitude, position.longitude);
       if (mounted && _firstRunStage == _FirstRunStage.locating) {
+        // 대략적인 위치로는 가장 가까운 곳과 거리를 말할 수 없다.
+        if (approximate) {
+          _browseMap();
+          return;
+        }
+        _nearbyMovePending = !moved;
         setState(() {
           _nearbyOrigin = NLatLng(position.latitude, position.longitude);
           _firstRunStage = _FirstRunStage.nearby;
@@ -290,14 +333,16 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     }
   }
 
-  Future<void> _moveCamera(double lat, double lng) async {
-    if (!mounted || _publicLoads.ticket == null) return;
+  /// 내 화장실 화면이 열려 있으면 옮기지 않고 false 를 돌려준다.
+  Future<bool> _moveCamera(double lat, double lng) async {
+    if (!mounted || _publicLoads.ticket == null) return false;
     final latLng = NLatLng(lat, lng);
     _currentCameraPosition = latLng;
     _currentZoom = 15;
     await _mapController?.updateCamera(
       NCameraUpdate.withParams(target: latLng, zoom: 15),
     );
+    return true;
   }
 
   // ─────────────────────── 화장실 데이터 로드 ────────────────────────
@@ -310,6 +355,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
 
   void _loadToilets(NLatLng position, double zoom) {
     if (_publicLoads.ticket == null) return;
+    _loadPending = false;
     final distance = _getDistanceByZoom(zoom);
     ref
         .read(mapProvider.notifier)
@@ -319,14 +365,16 @@ class _MapScreenState extends ConsumerState<MapScreen> {
   // ──────────────────────── 카메라 이벤트 ───────────────────────────
 
   void _onCameraChange(NCameraUpdateReason reason, bool isAnimated) {
-    if (reason == NCameraUpdateReason.gesture &&
-        (_firstRunStage == _FirstRunStage.nearby ||
-            _firstRunStage == _FirstRunStage.locating)) {
+    if (reason != NCameraUpdateReason.gesture) return;
+    _gestures++;
+    if (_firstRunStage == _FirstRunStage.nearby ||
+        _firstRunStage == _FirstRunStage.locating) {
       _browseMap();
     }
   }
 
   Future<void> _onCameraIdle() async {
+    _loadPending = true;
     final ticket = _publicLoads.ticket;
     if (ticket == null) return;
     final controller = _mapController;
@@ -365,7 +413,18 @@ class _MapScreenState extends ConsumerState<MapScreen> {
       await operation();
     } finally {
       _publicLoads.resume();
-      if (mounted && !_mapReady) unawaited(_onCameraIdle());
+      if (mounted) {
+        final origin = _nearbyOrigin;
+        if (_nearbyMovePending &&
+            _firstRunStage == _FirstRunStage.nearby &&
+            origin != null) {
+          unawaited(_moveCamera(origin.latitude, origin.longitude));
+        } else if (!_mapReady || _loadPending) {
+          // 열기 직전에 옮긴 자리는 아직 부르지 않았다.
+          unawaited(_onCameraIdle());
+        }
+        _nearbyMovePending = false;
+      }
     }
   }
 
@@ -646,6 +705,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
@@ -667,8 +727,10 @@ class _MapScreenState extends ConsumerState<MapScreen> {
       height: _kFilterBarHeight,
       child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 12),
         child: Row(
+          // 칩은 그대로 두고 누르는 영역만 바 높이만큼 쓴다.
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _MapFilterChip(
               label: '필터',
@@ -948,6 +1010,15 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     );
   }
 
+  /// 큰 글꼴이나 가로 화면에서 카드가 필터 바를 덮지 않게, 넘치면 안에서 스크롤한다.
+  Widget _fitCard(Widget card) => Align(
+    alignment: Alignment.bottomCenter,
+    child: SingleChildScrollView(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      child: card,
+    ),
+  );
+
   // ────────────────────────────── UI ───────────────────────────────
 
   @override
@@ -1039,7 +1110,10 @@ class _MapScreenState extends ConsumerState<MapScreen> {
                     const SizedBox(
                       width: 24,
                       height: 24,
-                      child: CircularProgressIndicator(strokeWidth: 2.5),
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2.5,
+                        semanticsLabel: '화장실을 불러오는 중',
+                      ),
                     ),
                 ],
               ),
@@ -1085,18 +1159,20 @@ class _MapScreenState extends ConsumerState<MapScreen> {
               mapState.error == null &&
               !showFirstRun)
             Positioned(
-              bottom: bannerHeight + 78,
-              left: 16,
-              right: 16,
-              child: _buildNoOpenToiletCard(mapState),
+              top: topPadding + _kFilterBarHeight,
+              bottom: bannerHeight + 70,
+              left: 0,
+              right: 0,
+              child: _fitCard(_buildNoOpenToiletCard(mapState)),
             ),
 
           if (showFirstRun)
             Positioned(
-              bottom: bannerHeight + 78,
-              left: 16,
-              right: 16,
-              child: _buildFirstRunCard(mapState),
+              top: topPadding + _kFilterBarHeight,
+              bottom: bannerHeight + 70,
+              left: 0,
+              right: 0,
+              child: _fitCard(_buildFirstRunCard(mapState)),
             ),
 
           if (_mapController != null)
@@ -1153,39 +1229,49 @@ class _MapFilterChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final color = Theme.of(context).colorScheme.primary;
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 150),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-        decoration: BoxDecoration(
-          color: selected ? color : Colors.white,
-          border: Border.all(color: selected ? color : Colors.grey.shade300),
-          borderRadius: BorderRadius.circular(20),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (icon != null) ...[
-              Icon(
-                icon,
-                size: 14,
-                color: selected ? Colors.white : Colors.grey.shade700,
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Center(
+          widthFactor: 1,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 150),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            decoration: BoxDecoration(
+              color: selected ? color : Colors.white,
+              border: Border.all(
+                color: selected ? color : Colors.grey.shade300,
               ),
-              const SizedBox(width: 4),
-            ] else if (selected) ...[
-              const Icon(Icons.check, size: 14, color: Colors.white),
-              const SizedBox(width: 4),
-            ],
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w500,
-                color: selected ? Colors.white : Colors.grey.shade700,
-              ),
+              borderRadius: BorderRadius.circular(20),
             ),
-          ],
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (icon != null) ...[
+                  Icon(
+                    icon,
+                    size: 14,
+                    color: selected ? Colors.white : Colors.grey.shade700,
+                  ),
+                  const SizedBox(width: 4),
+                ] else if (selected) ...[
+                  const Icon(Icons.check, size: 14, color: Colors.white),
+                  const SizedBox(width: 4),
+                ],
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                    color: selected ? Colors.white : Colors.grey.shade700,
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );
@@ -1219,7 +1305,7 @@ class _FilterBottomSheetState extends State<_FilterBottomSheet> {
   @override
   Widget build(BuildContext context) {
     return SafeArea(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1300,7 +1386,8 @@ class _FilterBottomSheetState extends State<_FilterBottomSheet> {
               '화장실 종류',
               style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
             ),
-            const SizedBox(height: 8),
+            // 칩의 누르는 영역(48)이 위아래로 더 커서 간격을 줄인다.
+            const SizedBox(height: 2),
             Wrap(
               spacing: 8,
               children: [
@@ -1328,7 +1415,7 @@ class _FilterBottomSheetState extends State<_FilterBottomSheet> {
               ],
             ),
 
-            const SizedBox(height: 20),
+            const SizedBox(height: 14),
 
             // 적용 버튼
             SizedBox(
@@ -1388,21 +1475,35 @@ class _ToiletTypeChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final color = Theme.of(context).colorScheme.primary;
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        decoration: BoxDecoration(
-          color: selected ? color : Colors.white,
-          border: Border.all(color: selected ? color : Colors.grey.shade300),
-          borderRadius: BorderRadius.circular(20),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 13,
-            fontWeight: FontWeight.w500,
-            color: selected ? Colors.white : Colors.grey.shade700,
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
+          child: Center(
+            widthFactor: 1,
+            heightFactor: 1,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              decoration: BoxDecoration(
+                color: selected ? color : Colors.white,
+                border: Border.all(
+                  color: selected ? color : Colors.grey.shade300,
+                ),
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                  color: selected ? Colors.white : Colors.grey.shade700,
+                ),
+              ),
+            ),
           ),
         ),
       ),
@@ -1446,7 +1547,7 @@ class _ToiletBottomSheet extends ConsumerWidget {
     }
 
     return SafeArea(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1480,6 +1581,7 @@ class _ToiletBottomSheet extends ConsumerWidget {
                   ),
                 ),
                 IconButton(
+                  tooltip: isFavorite ? '즐겨찾기 해제' : '즐겨찾기 추가',
                   icon: Icon(
                     isFavorite ? Icons.favorite : Icons.favorite_border,
                     color: isFavorite ? Colors.red : Colors.grey.shade400,
