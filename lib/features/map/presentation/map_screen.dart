@@ -36,7 +36,12 @@ final _initialMapSeenProvider = StateProvider<bool>((ref) => false);
 enum _FirstRunStage { hidden, intro, locating, browse, nearby }
 
 class MapScreen extends ConsumerStatefulWidget {
-  const MapScreen({super.key});
+  const MapScreen({super.key, @visibleForTesting this.mapBuilder = _showMap});
+
+  /// 네이버 지도는 Android·iOS 에서만 그려져, 테스트에서는 다른 위젯으로 바꾼다.
+  final Widget Function(NaverMap map) mapBuilder;
+
+  static Widget _showMap(NaverMap map) => map;
 
   @override
   ConsumerState<MapScreen> createState() => _MapScreenState();
@@ -957,48 +962,52 @@ class _MapScreenState extends ConsumerState<MapScreen> {
       body: Stack(
         children: [
           // ── 네이버 지도 ──
-          NaverMap(
-            options: const NaverMapViewOptions(
-              initialCameraPosition: NCameraPosition(
-                target: NLatLng(
-                  AppConstants.defaultLat,
-                  AppConstants.defaultLng,
-                ),
-                zoom: 15,
-              ),
-            ),
-            // Avoid the assertion reproduced during Android cluster transitions.
-            clusterOptions: defaultTargetPlatform == TargetPlatform.android
-                ? const NaverMapClusteringOptions(
-                    animationDuration: Duration.zero,
-                  )
-                : const NaverMapClusteringOptions(),
-            onMapReady: (controller) async {
-              if (!mounted) return;
-              _mapController = controller;
-              setState(() {});
-              final personal = ref.read(myToiletsProvider).valueOrNull;
-              if (personal != null) unawaited(_updateMyToiletMarkers(personal));
-              // 지도가 준비되기 전에 받은 목록이 있으면 반영.
-              _updateMarkers(ref.read(mapProvider).filteredToiletList);
-              // 첫 onCameraIdle 이 컨트롤러 준비 전에 와서 무시되면, 위치 권한을
-              // 거부한 사용자는 지도를 움직이기 전까지 마커가 없다. 여기서 첫 로드를 보장한다.
-              if (_currentCameraPosition !=
-                  const NLatLng(
+          widget.mapBuilder(
+            NaverMap(
+              options: const NaverMapViewOptions(
+                initialCameraPosition: NCameraPosition(
+                  target: NLatLng(
                     AppConstants.defaultLat,
                     AppConstants.defaultLng,
-                  )) {
-                await _moveCamera(
-                  _currentCameraPosition.latitude,
-                  _currentCameraPosition.longitude,
-                );
-              }
-              if (!_mapReady && mounted) unawaited(_onCameraIdle());
-            },
-            onMapLongTapped: (_, position) =>
-                unawaited(_createMyToilet(position)),
-            onCameraChange: _onCameraChange,
-            onCameraIdle: _onCameraIdle,
+                  ),
+                  zoom: 15,
+                ),
+              ),
+              // Avoid the assertion reproduced during Android cluster transitions.
+              clusterOptions: defaultTargetPlatform == TargetPlatform.android
+                  ? const NaverMapClusteringOptions(
+                      animationDuration: Duration.zero,
+                    )
+                  : const NaverMapClusteringOptions(),
+              onMapReady: (controller) async {
+                if (!mounted) return;
+                _mapController = controller;
+                setState(() {});
+                final personal = ref.read(myToiletsProvider).valueOrNull;
+                if (personal != null) {
+                  unawaited(_updateMyToiletMarkers(personal));
+                }
+                // 지도가 준비되기 전에 받은 목록이 있으면 반영.
+                _updateMarkers(ref.read(mapProvider).filteredToiletList);
+                // 첫 onCameraIdle 이 컨트롤러 준비 전에 와서 무시되면, 위치 권한을
+                // 거부한 사용자는 지도를 움직이기 전까지 마커가 없다. 여기서 첫 로드를 보장한다.
+                if (_currentCameraPosition !=
+                    const NLatLng(
+                      AppConstants.defaultLat,
+                      AppConstants.defaultLng,
+                    )) {
+                  await _moveCamera(
+                    _currentCameraPosition.latitude,
+                    _currentCameraPosition.longitude,
+                  );
+                }
+                if (!_mapReady && mounted) unawaited(_onCameraIdle());
+              },
+              onMapLongTapped: (_, position) =>
+                  unawaited(_createMyToilet(position)),
+              onCameraChange: _onCameraChange,
+              onCameraIdle: _onCameraIdle,
+            ),
           ),
 
           // ── 필터 칩 바 ──
