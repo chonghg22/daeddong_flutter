@@ -18,6 +18,7 @@ import 'package:daeddong/core/widgets/admob_banner_widget.dart';
 import 'package:daeddong/data/models/toilet_model.dart';
 import 'package:daeddong/features/favorites/providers/favorites_provider.dart';
 import 'package:daeddong/features/map/presentation/first_run_card.dart';
+import 'package:daeddong/features/map/presentation/first_run_pick.dart';
 import 'package:daeddong/features/map/presentation/marker_diff.dart';
 import 'package:daeddong/features/map/providers/map_provider.dart';
 import 'package:daeddong/features/map/presentation/public_map_load_gate.dart';
@@ -848,35 +849,16 @@ class _MapScreenState extends ConsumerState<MapScreen> {
         }
         if (state.error != null) return _buildFirstRunError(FirstRunSource.gps);
 
-        ToiletModel? closest;
-        var distance = double.infinity;
-        for (final toilet in state.filteredToiletList) {
-          final lat = toilet.latitude;
-          final lng = toilet.longitude;
-          if (lat == null ||
-              lng == null ||
-              !lat.isFinite ||
-              !lng.isFinite ||
-              lat.abs() > 90 ||
-              lng.abs() > 180 ||
-              (lat == 0 && lng == 0)) {
-            continue;
-          }
-          final meters = Geolocator.distanceBetween(
-            origin.latitude,
-            origin.longitude,
-            lat,
-            lng,
-          );
-          if (meters < distance) {
-            closest = toilet;
-            distance = meters;
-          }
-        }
-        final toilet = closest;
-        if (toilet == null) {
+        final pick = pickFirstRunToilet(
+          state.filteredToiletList,
+          latitude: origin.latitude,
+          longitude: origin.longitude,
+          now: DateTime.now(),
+        );
+        if (pick == null) {
           return _buildFirstRunEmpty(state, FirstRunSource.gps);
         }
+        final (:toilet, meters: distance, :status) = pick;
         _reportFirstRunResultOnFrame(FirstRunSource.gps, FirstRunOutcome.found);
         final name = toilet.name?.trim();
         final distanceLabel = distance < 1000
@@ -885,7 +867,9 @@ class _MapScreenState extends ConsumerState<MapScreen> {
         return FirstRunCard(
           icon: Icons.wc_rounded,
           title: name == null || name.isEmpty ? '가까운 화장실' : name,
-          description: '가장 가까운 화장실 · 직선거리 약 $distanceLabel',
+          description: status == OperatingStatus.open
+              ? '지금 운영중인 가장 가까운 화장실 · 직선거리 약 $distanceLabel'
+              : '운영시간 미확인 · 직선거리 약 $distanceLabel',
           primaryLabel: '길 안내',
           primaryIcon: Icons.directions_outlined,
           onPrimary: () => _showNavigationDialog(toilet),
@@ -903,7 +887,12 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     final canZoomOut = _currentZoom >= 13;
     return FirstRunCard(
       icon: Icons.search_off_rounded,
-      title: filtered ? '필터에 맞는 화장실이 없어요' : '이 범위에 화장실이 없어요',
+      // 핀은 있지만 모두 지금 닫힌 곳일 수 있다.
+      title: state.filteredToiletList.isNotEmpty
+          ? '지금 이용할 수 있는 화장실이 없어요'
+          : filtered
+          ? '필터에 맞는 화장실이 없어요'
+          : '이 범위에 화장실이 없어요',
       description: filtered
           ? '필터를 해제하거나 다른 지역을 찾아보세요.'
           : '검색 범위를 넓히거나 지도를 움직여 보세요.',
