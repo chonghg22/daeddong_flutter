@@ -31,6 +31,7 @@ class MapHarness {
             return permission.index;
           case 'requestPermissions':
             permission = permissionAfterRequest;
+            geolocator.permission = geolocatorAfterRequest;
             return {Permission.location.value: permission.index};
           case 'openAppSettings':
             settingsOpened++;
@@ -47,28 +48,56 @@ class MapHarness {
   final controller = FakeMapController();
   PermissionStatus permission = PermissionStatus.denied;
   PermissionStatus permissionAfterRequest = PermissionStatus.granted;
+  LocationPermission geolocatorAfterRequest = LocationPermission.denied;
   int settingsOpened = 0;
+  DateTime now = DateTime(2026, 12, 23, 12);
   late NaverMap map;
 
   Widget get screen => MapScreen(
+    now: () => now,
     mapBuilder: (map) {
       this.map = map;
       return const SizedBox.expand();
     },
   );
 
-  Future<void> pump({Widget? app}) async {
+  Future<void> pump({Widget? app, List<Override> overrides = const []}) async {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
           toiletRepositoryProvider.overrideWithValue(repository),
           myToiletsStorageProvider.overrideWithValue(const _EmptyStorage()),
+          ...overrides,
         ],
         child: app ?? MaterialApp(home: screen),
       ),
     );
     controller.onIdle = () => map.onCameraIdle?.call();
     map.onMapReady!(controller);
+    await settle();
+  }
+
+  /// 앱처럼 상태바와 하단 탭이 있는 화면.
+  Widget get shell {
+    tester.view.padding = const FakeViewPadding(top: 24);
+    return MaterialApp(
+      home: Scaffold(
+        body: screen,
+        bottomNavigationBar: BottomNavigationBar(
+          items: const [
+            BottomNavigationBarItem(icon: Icon(Icons.map), label: '지도'),
+            BottomNavigationBarItem(icon: Icon(Icons.favorite), label: '즐겨찾기'),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 앱을 잠깐 떠났다가 돌아온다.
+  Future<void> leaveAndReturn() async {
+    tester.binding
+      ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+      ..handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await settle();
   }
 
@@ -87,6 +116,18 @@ class MapHarness {
     map.onCameraIdle!();
     await tester.pump();
   }
+
+  /// "내 화장실" 위치 고르기 화면을 열었다가 그냥 돌아온다.
+  Future<void> visitMyToilet({VoidCallback? during}) async {
+    await tester.tap(find.text('내 화장실'));
+    await settle();
+    // 고르는 화면의 지도는 테스트에서 그려지지 않는다.
+    expect(tester.takeException(), isNotNull);
+    during?.call();
+    await settle();
+    tester.state<NavigatorState>(find.byType(Navigator).first).pop();
+    await settle();
+  }
 }
 
 class _EmptyStorage extends MyToiletsStorage {
@@ -99,6 +140,9 @@ class _EmptyStorage extends MyToiletsStorage {
 class FakeRepository implements ToiletRepository {
   List<ToiletModel> toilets = const [];
   Object? error;
+
+  /// 넣어 두면 이 순서대로 응답을 기다린다(느린 네트워크).
+  final pending = <Completer<List<ToiletModel>>>[];
   final requests = <({double lat, double lng, double distance})>[];
 
   @override
@@ -109,6 +153,7 @@ class FakeRepository implements ToiletRepository {
   }) async {
     requests.add((lat: latitude, lng: longitude, distance: distance));
     if (error case final e?) throw e;
+    if (pending.isNotEmpty) return pending.removeAt(0).future;
     return toilets;
   }
 
@@ -118,6 +163,7 @@ class FakeRepository implements ToiletRepository {
 
 class FakeGeolocator extends GeolocatorPlatform {
   bool serviceEnabled = true;
+  LocationPermission permission = LocationPermission.denied;
   int positionRequests = 0;
   final positions = StreamController<Position>.broadcast();
 
@@ -135,6 +181,9 @@ class FakeGeolocator extends GeolocatorPlatform {
       speedAccuracy: 0,
     ),
   );
+
+  @override
+  Future<LocationPermission> checkPermission() async => permission;
 
   @override
   Future<bool> isLocationServiceEnabled() async => serviceEnabled;
