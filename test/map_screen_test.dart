@@ -10,6 +10,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:daeddong/core/analytics/analytics.dart';
 import 'package:daeddong/core/analytics/umami_client.dart';
 import 'package:daeddong/data/models/toilet_model.dart';
+import 'package:daeddong/features/favorites/providers/favorites_provider.dart';
 
 import 'map_harness.dart';
 
@@ -25,6 +26,29 @@ const _toilet = ToiletModel(
   cctvYn: 'Y',
   alarmYn: 'Y',
 );
+
+/// 저장이 실패하거나 늦게 끝나는 즐겨찾기.
+class _FlakyFavorites extends FavoritesNotifier {
+  bool fail = false;
+  Completer<void>? gate;
+
+  Future<void> _wait() async {
+    await gate?.future;
+    if (fail) throw StateError('저장 실패');
+  }
+
+  @override
+  Future<void> addFavorite(ToiletModel toilet) async {
+    await _wait();
+    await super.addFavorite(toilet);
+  }
+
+  @override
+  Future<void> removeFavorite(int seq) async {
+    await _wait();
+    await super.removeFavorite(seq);
+  }
+}
 
 /// 작은 화면에 [scale] 배 글꼴.
 void _useScreen(WidgetTester tester, Size size, [double scale = 1]) {
@@ -302,6 +326,59 @@ void main() {
       expect(harness.repository.requests.last.lat, 35.1796);
       expect(find.text('데이터를 불러오지 못했어요.'), findsNothing);
       expect(harness.controller.markers, {'toilet_1'});
+    });
+  });
+
+  group('요약 시트 즐겨찾기', () {
+    const message = '즐겨찾기를 저장하지 못했어요. 다시 시도해 주세요.';
+
+    /// 첫 실행 카드에서 요약 시트를 연 상태.
+    Future<_FlakyFavorites> openSheet(WidgetTester tester) async {
+      final harness = MapHarness(tester);
+      final favorites = _FlakyFavorites();
+      harness.repository.toilets = [_toilet];
+      await harness.pump(
+        overrides: [favoritesProvider.overrideWith((ref) => favorites)],
+      );
+      await tester.tap(find.text('내 위치로 찾기'));
+      await harness.settle();
+      harness.geolocator.locate(37.5665, 126.978);
+      await harness.settle();
+      await tester.tap(find.text('화장실 정보'));
+      await tester.pumpAndSettle();
+      return favorites;
+    }
+
+    testWidgets('저장하지 못하면 시트에서 알리고, 다시 눌러 성공하면 안내를 지운다', (tester) async {
+      final favorites = await openSheet(tester);
+      favorites.fail = true;
+      await tester.tap(find.byTooltip('즐겨찾기 추가'));
+      await tester.pumpAndSettle();
+      expect(find.text(message).hitTestable(), findsOneWidget);
+      expect(find.byTooltip('즐겨찾기 추가'), findsOneWidget);
+
+      favorites.fail = false;
+      await tester.tap(find.byTooltip('즐겨찾기 추가'));
+      await tester.pumpAndSettle();
+      expect(find.text(message), findsNothing);
+
+      favorites.fail = true;
+      await tester.tap(find.byTooltip('즐겨찾기 삭제'));
+      await tester.pumpAndSettle();
+      expect(find.text(message).hitTestable(), findsOneWidget);
+      expect(find.byTooltip('즐겨찾기 삭제'), findsOneWidget);
+    });
+
+    testWidgets('시트를 닫은 뒤에 실패하면 지도에서 알린다', (tester) async {
+      final favorites = await openSheet(tester);
+      favorites.gate = Completer<void>();
+      await tester.tap(find.byTooltip('즐겨찾기 추가'));
+      await tester.tapAt(const Offset(400, 80));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('즐겨찾기 추가'), findsNothing);
+      favorites.gate!.completeError(StateError('저장 실패'));
+      await tester.pumpAndSettle();
+      expect(find.text(message).hitTestable(), findsOneWidget);
     });
   });
 

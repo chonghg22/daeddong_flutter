@@ -61,12 +61,13 @@ class MapHarness {
     },
   );
 
-  Future<void> pump({Widget? app}) async {
+  Future<void> pump({Widget? app, List<Override> overrides = const []}) async {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
           toiletRepositoryProvider.overrideWithValue(repository),
           myToiletsStorageProvider.overrideWithValue(const _EmptyStorage()),
+          ...overrides,
         ],
         child: app ?? MaterialApp(home: screen),
       ),

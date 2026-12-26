@@ -1577,7 +1577,7 @@ class _ToiletTypeChip extends StatelessWidget {
 
 // ─────────────────────── 바텀시트 위젯 ──────────────────────────────
 
-class _ToiletBottomSheet extends ConsumerWidget {
+class _ToiletBottomSheet extends ConsumerStatefulWidget {
   final ToiletModel toilet;
   final VoidCallback? onDetailTap;
   final VoidCallback onNavigateTap;
@@ -1589,26 +1589,49 @@ class _ToiletBottomSheet extends ConsumerWidget {
   });
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final isFavorite = ref.watch(
-      favoritesProvider.select((list) => list.any((t) => t.seq == toilet.seq)),
-    );
+  ConsumerState<_ToiletBottomSheet> createState() => _ToiletBottomSheetState();
+}
 
-    Future<void> toggleFavorite() async {
-      final notifier = ref.read(favoritesProvider.notifier);
-      if (isFavorite) {
+class _ToiletBottomSheetState extends ConsumerState<_ToiletBottomSheet> {
+  static const _saveFailedMessage = '즐겨찾기를 저장하지 못했어요. 다시 시도해 주세요.';
+  bool _saveFailed = false;
+
+  Future<void> _toggleFavorite() async {
+    final toilet = widget.toilet;
+    // 저장하는 동안 시트를 닫으면 ref 와 context 를 쓸 수 없어 먼저 읽어 둔다.
+    final notifier = ref.read(favoritesProvider.notifier);
+    final reviewPrompt = ref.read(reviewPromptServiceProvider);
+    final messenger = ScaffoldMessenger.of(context);
+    if (_saveFailed) setState(() => _saveFailed = false);
+    try {
+      if (notifier.isFavorite(toilet.seq)) {
         await notifier.removeFavorite(toilet.seq!);
       } else {
         await notifier.addFavorite(toilet);
         unawaited(
-          ref
-              .read(reviewPromptServiceProvider)
-              .recordSuccessfulCoreActionAndMaybeRequest(
-                ReviewTrigger.favoriteAdded,
-              ),
+          reviewPrompt.recordSuccessfulCoreActionAndMaybeRequest(
+            ReviewTrigger.favoriteAdded,
+          ),
+        );
+      }
+    } catch (_) {
+      // 스낵바는 시트 뒤에 가려져, 시트가 열려 있으면 시트 안에서 알린다.
+      if (mounted) {
+        setState(() => _saveFailed = true);
+      } else if (messenger.mounted) {
+        messenger.showSnackBar(
+          const SnackBar(content: Text(_saveFailedMessage)),
         );
       }
     }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final toilet = widget.toilet;
+    final isFavorite = ref.watch(
+      favoritesProvider.select((list) => list.any((t) => t.seq == toilet.seq)),
+    );
 
     return SafeArea(
       child: SingleChildScrollView(
@@ -1645,18 +1668,33 @@ class _ToiletBottomSheet extends ConsumerWidget {
                   ),
                 ),
                 IconButton(
-                  tooltip: isFavorite ? '즐겨찾기 해제' : '즐겨찾기 추가',
+                  tooltip: isFavorite ? '즐겨찾기 삭제' : '즐겨찾기 추가',
                   icon: Icon(
                     isFavorite ? Icons.favorite : Icons.favorite_border,
                     color: isFavorite ? Colors.red : Colors.grey.shade400,
                   ),
-                  onPressed: () => unawaited(toggleFavorite()),
+                  onPressed: () => unawaited(_toggleFavorite()),
                   padding: EdgeInsets.zero,
                   constraints: const BoxConstraints(),
                 ),
               ],
             ),
             const SizedBox(height: 8),
+
+            if (_saveFailed)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    _saveFailedMessage,
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
+                ),
+              ),
 
             // 주소
             if (toilet.address != null)
@@ -1693,7 +1731,7 @@ class _ToiletBottomSheet extends ConsumerWidget {
               children: [
                 Expanded(
                   child: OutlinedButton.icon(
-                    onPressed: onNavigateTap,
+                    onPressed: widget.onNavigateTap,
                     icon: const Icon(Icons.directions, size: 18),
                     label: const Text('길 안내'),
                   ),
@@ -1701,7 +1739,7 @@ class _ToiletBottomSheet extends ConsumerWidget {
                 const SizedBox(width: 12),
                 Expanded(
                   child: ElevatedButton.icon(
-                    onPressed: onDetailTap,
+                    onPressed: widget.onDetailTap,
                     icon: const Icon(Icons.info_outline, size: 18),
                     label: const Text('상세보기'),
                   ),
