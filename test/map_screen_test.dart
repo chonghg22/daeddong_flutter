@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_naver_map/flutter_naver_map.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart';
@@ -192,6 +193,28 @@ void main() {
       await harness.settle();
       final results = sent.where((e) => e['name'] == 'first_run_result');
       expect(results.map((e) => e['data']['result']), ['empty']);
+    });
+
+    testWidgets('대략적인 위치에서 묶음 핀으로 옮긴 자리를 못 불러오면 알린다', (tester) async {
+      final harness = MapHarness(tester)
+        ..permissionAfterRequest = PermissionStatus.denied
+        ..geolocatorAfterRequest = LocationPermission.whileInUse;
+      harness.repository.toilets = [_toilet];
+      await harness.pump();
+      await tester.tap(find.text('내 위치로 찾기'));
+      await harness.settle();
+      harness.geolocator.locate(37.5665, 126.978);
+      await harness.settle();
+      harness.repository.error = Exception('fail');
+      harness.controller.camera = const NCameraPosition(
+        target: NLatLng(37.57, 126.978),
+        zoom: 17,
+      );
+      harness.map.onCameraChange!(NCameraUpdateReason.developer, true);
+      harness.map.onCameraIdle!();
+      await harness.settle();
+      expect(find.text('화장실 정보를 불러오지 못했어요'), findsOneWidget);
+      expect(find.text('다시 시도'), findsOneWidget);
     });
 
     testWidgets('직접 누른 뒤에는 관성으로 지도가 움직여도 내 위치로 옮긴다', (tester) async {

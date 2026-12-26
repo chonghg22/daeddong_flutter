@@ -13,6 +13,7 @@ import 'package:daeddong/data/models/toilet_model.dart';
 import 'package:daeddong/data/repositories/toilet_repository.dart';
 import 'package:daeddong/features/map/presentation/map_screen.dart';
 import 'package:daeddong/features/map/providers/map_provider.dart';
+import 'package:daeddong/features/map/providers/open_session.dart';
 import 'package:daeddong/features/my_toilets/my_toilet.dart';
 import 'package:daeddong/features/my_toilets/my_toilets_store.dart';
 
@@ -67,6 +68,9 @@ class MapHarness {
         overrides: [
           toiletRepositoryProvider.overrideWithValue(repository),
           myToiletsStorageProvider.overrideWithValue(const _EmptyStorage()),
+          openSessionProvider.overrideWith(
+            (ref) => OpenSession(now: () => now),
+          ),
           ...overrides,
         ],
         child: app ?? MaterialApp(home: screen),
@@ -96,6 +100,20 @@ class MapHarness {
   /// 앱을 잠깐 떠났다가 돌아온다.
   Future<void> leaveAndReturn() async {
     tester.binding
+      ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+      ..handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await settle();
+  }
+
+  /// 홈이나 다른 앱에 [away] 동안 갔다가 돌아온다.
+  Future<void> goAway(Duration away) async {
+    tester.binding
+      ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+      ..handleAppLifecycleStateChanged(AppLifecycleState.hidden)
+      ..handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    now = now.add(away);
+    tester.binding
+      ..handleAppLifecycleStateChanged(AppLifecycleState.hidden)
       ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
       ..handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await settle();

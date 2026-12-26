@@ -365,6 +365,296 @@ void main() {
     });
   });
 
+  group('떠났다가 돌아오면', () {
+    const busan = ToiletModel(
+      seq: 9,
+      name: '부산 화장실',
+      latitude: 35.1796,
+      longitude: 129.0756,
+      openTime: '상시',
+    );
+    const short = Duration(minutes: 4);
+    const stale = Duration(minutes: 6);
+    const long = Duration(minutes: 31);
+    final locating = find.text('현재 위치를 찾는 중이에요');
+
+    Future<void> arriveBusan(MapHarness harness) async {
+      harness.repository.toilets = const [busan];
+      harness.geolocator.locate(35.1796, 129.0756);
+      await harness.settle();
+    }
+
+    Future<MapHarness> firstRun(WidgetTester tester) async {
+      final harness = MapHarness(tester);
+      harness.repository.toilets = [_open];
+      await harness.pump();
+      await tester.tap(find.text('내 위치로 찾기'));
+      await harness.settle();
+      await _locate(harness);
+      return harness;
+    }
+
+    for (final (name, start) in [
+      (
+        '다시 연 카드',
+        (WidgetTester t) async {
+          final harness = await _reopen(t, [_open]);
+          await _locate(harness);
+          return harness;
+        },
+      ),
+      ('첫 실행 카드', firstRun),
+    ]) {
+      testWidgets('$name: 5분 넘게 떠났으면 위치를 다시 찾고 그동안 이전 추천을 숨긴다', (tester) async {
+        final harness = await start(tester);
+        final requests = harness.geolocator.positionRequests;
+        await harness.goAway(stale);
+        expect(harness.geolocator.positionRequests, requests + 1);
+        expect(locating, findsOneWidget);
+        expect(find.text('열린 곳'), findsNothing);
+        expect(find.textContaining('직선거리'), findsNothing);
+        await arriveBusan(harness);
+        expect(find.text('부산 화장실'), findsOneWidget);
+      });
+
+      testWidgets('$name: 다시 찾지 못하면 이전 추천을 남기지 않는다', (tester) async {
+        final harness = await start(tester);
+        await harness.goAway(stale);
+        await tester.pump(const Duration(seconds: 11));
+        await harness.settle();
+        expect(find.text('열린 곳'), findsNothing);
+        expect(find.textContaining('직선거리'), findsNothing);
+        expect(find.textContaining('현재 위치를 확인하지 못했어요'), findsOneWidget);
+      });
+
+      testWidgets('$name: 짧게 다녀오거나 팝업만 떴으면 다시 찾지 않는다', (tester) async {
+        final harness = await start(tester);
+        final requests = harness.geolocator.positionRequests;
+        await harness.goAway(short);
+        // 권한·정확도 팝업은 앱을 가리지 않는다.
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.inactive,
+        );
+        harness.now = harness.now.add(long);
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await harness.settle();
+        expect(harness.geolocator.positionRequests, requests);
+        expect(find.text('열린 곳'), findsOneWidget);
+      });
+    }
+
+    testWidgets('실패해 닫힌 카드는 내 위치로 찾으면 다시 뜬다', (tester) async {
+      final harness = await _reopen(tester, [_open]);
+      await _locate(harness);
+      await harness.goAway(stale);
+      await tester.pump(const Duration(seconds: 11));
+      await harness.settle();
+      expect(_card, findsNothing);
+      await _pressMyLocation(harness);
+      expect(find.text('열린 곳'), findsOneWidget);
+    });
+
+    testWidgets('카드를 닫았으면 5분 뒤에는 그대로, 30분 뒤에는 새로 연 것으로 본다', (tester) async {
+      final sent = _record();
+      final harness = await _reopen(tester, [_open]);
+      await _locate(harness);
+      await tester.tap(find.byTooltip('안내 닫기'));
+      await tester.pump();
+      final requests = harness.geolocator.positionRequests;
+      await harness.goAway(stale);
+      expect(harness.geolocator.positionRequests, requests);
+      expect(_card, findsNothing);
+
+      await harness.goAway(long);
+      expect(harness.geolocator.positionRequests, requests + 1);
+      expect(locating, findsOneWidget);
+      await arriveBusan(harness);
+      expect(find.text('부산 화장실'), findsOneWidget);
+      expect(_events(sent), [
+        'nearby_card {"result":"found"}',
+        'nearby_action {"action":"close"}',
+        'nearby_card {"result":"found"}',
+      ]);
+    });
+
+    testWidgets('첫 실행 안내를 닫은 뒤에도 30분 넘게 떠났다 오면 뜬다', (tester) async {
+      final harness = await firstRun(tester);
+      await tester.tap(find.byTooltip('안내 닫기'));
+      await harness.goAway(long);
+      await arriveBusan(harness);
+      expect(find.text('부산 화장실'), findsOneWidget);
+    });
+
+    testWidgets('첫 실행 안내에서 아직 고르지 않았으면 그대로 둔다', (tester) async {
+      final harness = MapHarness(tester);
+      await harness.pump();
+      await harness.goAway(long);
+      expect(find.text('가까운 화장실을 찾아요'), findsOneWidget);
+      expect(harness.geolocator.positionRequests, 0);
+    });
+
+    testWidgets('권한이 없으면 찾지 않는다', (tester) async {
+      final harness = MapHarness(tester, firstLaunch: false);
+      await harness.pump();
+      await harness.goAway(long);
+      expect(harness.geolocator.positionRequests, 0);
+      expect(_card, findsNothing);
+    });
+
+    testWidgets('대략적인 위치만 허용했으면 카드 없이 지도만 옮긴다', (tester) async {
+      final harness = MapHarness(tester, firstLaunch: false)
+        ..geolocator.permission = LocationPermission.whileInUse;
+      await harness.pump();
+      await _locate(harness);
+      await harness.goAway(long);
+      await arriveBusan(harness);
+      expect(harness.controller.camera.target.latitude, 35.1796);
+      expect(_card, findsNothing);
+    });
+
+    testWidgets('찾는 동안 닫거나 지도를 움직이면 옮기지 않는다', (tester) async {
+      final harness = await _reopen(tester, [_open]);
+      await _locate(harness);
+      await harness.goAway(long);
+      await tester.tap(find.byTooltip('안내 닫기'));
+      await arriveBusan(harness);
+      expect(harness.controller.camera.target.latitude, _lat);
+      expect(_card, findsNothing);
+
+      await harness.goAway(long);
+      await harness.drag(36, 128);
+      await arriveBusan(harness);
+      expect(harness.controller.camera.target.latitude, 36);
+      expect(_card, findsNothing);
+    });
+
+    testWidgets('설정에서 오래 머물다 허용하고 오면 한 번만 찾는다', (tester) async {
+      final harness = MapHarness(tester, firstLaunch: false)
+        ..permission = PermissionStatus.permanentlyDenied;
+      harness.repository.toilets = [_open];
+      await harness.pump();
+      await tester.tap(find.byTooltip('내 위치'));
+      await harness.settle();
+      harness.permission = PermissionStatus.granted;
+      await harness.goAway(long);
+      expect(harness.geolocator.positionRequests, 1);
+      await _locate(harness);
+      expect(find.text('열린 곳'), findsOneWidget);
+    });
+
+    for (final away in [stale, long]) {
+      testWidgets('요약 시트를 연 채 ${away.inMinutes}분 뒤 오면 시트를 닫은 뒤에 찾는다', (
+        tester,
+      ) async {
+        final harness = await _reopen(tester, [_open]);
+        await _locate(harness);
+        await tester.tap(find.text('화장실 정보'));
+        await harness.settle();
+        final requests = harness.geolocator.positionRequests;
+        await harness.goAway(away);
+        expect(find.text('상세보기'), findsOneWidget);
+        expect(harness.geolocator.positionRequests, requests);
+        expect(harness.controller.camera.target.latitude, _lat);
+        expect(find.textContaining('직선거리'), findsNothing);
+
+        await tester.tapAt(const Offset(400, 80));
+        await harness.settle();
+        expect(locating, findsOneWidget);
+        await arriveBusan(harness);
+        expect(find.text('부산 화장실'), findsOneWidget);
+      });
+    }
+
+    testWidgets('상세 화면을 연 채 오면 지도로 돌아온 뒤에 찾는다', (tester) async {
+      late GoRouter router;
+      final harness = await _reopen(
+        tester,
+        [_open],
+        app: (harness) {
+          router = GoRouter(
+            routes: [
+              ShellRoute(
+                builder: (_, _, child) => Scaffold(body: child),
+                routes: [GoRoute(path: '/', builder: (_, _) => harness.screen)],
+              ),
+              GoRoute(
+                path: '/detail/:seq',
+                builder: (_, _) => const Scaffold(body: Text('상세 화면')),
+              ),
+            ],
+          );
+          addTearDown(router.dispose);
+          return MaterialApp.router(routerConfig: router);
+        },
+      );
+      await _locate(harness);
+      await tester.tap(find.text('화장실 정보'));
+      await harness.settle();
+      final requests = harness.geolocator.positionRequests;
+      await tester.tap(find.text('상세보기'));
+      await harness.settle();
+      expect(find.text('상세 화면'), findsOneWidget);
+      await harness.goAway(long);
+      expect(harness.geolocator.positionRequests, requests);
+      router.pop();
+      await harness.settle();
+      expect(harness.geolocator.positionRequests, requests + 1);
+
+      // 찾는 사이에 다시 상세를 열면 뒤에서 옮기지 않는다.
+      unawaited(router.push('/detail/1'));
+      await harness.settle();
+      await arriveBusan(harness);
+      expect(harness.controller.camera.target.latitude, _lat);
+      expect(find.text('상세 화면'), findsOneWidget);
+    });
+
+    testWidgets('내 화장실 화면을 연 채 오면 돌아온 뒤에 찾는다', (tester) async {
+      final harness = await _reopen(tester, [_open]);
+      await _locate(harness);
+      await tester.tap(find.text('내 화장실'));
+      await harness.settle();
+      expect(tester.takeException(), isNotNull);
+      final requests = harness.geolocator.positionRequests;
+      await harness.goAway(long);
+      expect(harness.geolocator.positionRequests, requests);
+      tester.state<NavigatorState>(find.byType(Navigator).first).pop();
+      await harness.settle();
+      await arriveBusan(harness);
+      expect(find.text('부산 화장실'), findsOneWidget);
+    });
+
+    testWidgets('다른 탭에서 30분 넘게 떠났다 와도 지도로 오면 뜬다', (tester) async {
+      late GoRouter router;
+      final harness = await _reopen(
+        tester,
+        [_open],
+        app: (harness) {
+          router = GoRouter(
+            routes: [
+              GoRoute(path: '/', builder: (_, _) => harness.screen),
+              GoRoute(path: '/other', builder: (_, _) => const SizedBox()),
+            ],
+          );
+          addTearDown(router.dispose);
+          return MaterialApp.router(routerConfig: router);
+        },
+      );
+      await _locate(harness);
+      await tester.tap(find.byTooltip('안내 닫기'));
+      router.go('/other');
+      await tester.pumpAndSettle();
+      await harness.goAway(long);
+      router.go('/');
+      await harness.settle();
+      harness.map.onMapReady!(harness.controller);
+      await harness.settle();
+      await arriveBusan(harness);
+      expect(find.text('부산 화장실'), findsOneWidget);
+    });
+  });
+
   for (final (size, scale) in const [
     (Size(640, 360), 1.0),
     (Size(640, 360), 2.0),
