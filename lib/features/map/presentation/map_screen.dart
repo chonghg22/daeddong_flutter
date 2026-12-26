@@ -81,11 +81,18 @@ class _MapScreenState extends ConsumerState<MapScreen> {
   final _reportedReturnResults = <FirstRunOutcome>{};
   late final AppLifecycleListener _lifecycleListener;
 
-  NLatLng _currentCameraPosition = const NLatLng(
-    AppConstants.defaultLat,
-    AppConstants.defaultLng,
-  );
-  double _currentZoom = 15;
+  /// 위치 찾기의 번호. 늦게 끝난 이전 찾기의 결과와 실패는 버린다.
+  int _locationSearch = 0;
+
+  /// 지도가 처음 보여 줄 자리. 다른 탭에 다녀왔으면 떠날 때 보던 자리다.
+  late final NCameraPosition _initialCamera =
+      _session.camera ??
+      const NCameraPosition(
+        target: NLatLng(AppConstants.defaultLat, AppConstants.defaultLng),
+        zoom: 15,
+      );
+  late NLatLng _currentCameraPosition = _initialCamera.target;
+  late double _currentZoom = _initialCamera.zoom;
 
   bool _mapReady = false;
   bool _isUpdatingMarkers = false;
@@ -175,6 +182,23 @@ class _MapScreenState extends ConsumerState<MapScreen> {
   }
 
   @override
+  void deactivate() {
+    _session.camera = _cameraToKeep;
+    super.deactivate();
+  }
+
+  /// 옮기는 중이면 도착할 자리, 아니면 지금 보이는 자리.
+  NCameraPosition get _cameraToKeep {
+    final controller = _mapController;
+    if (controller != null && _autoMoves == 0) {
+      return controller.nowCameraPosition;
+    }
+    return _currentCameraPosition == _initialCamera.target
+        ? _initialCamera
+        : NCameraPosition(target: _currentCameraPosition, zoom: _currentZoom);
+  }
+
+  @override
   void dispose() {
     _lifecycleListener.dispose();
     _mapController = null;
@@ -207,7 +231,10 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     if (!mounted) return;
     if (current.isGranted || approximate) {
       Analytics.instance.locationPermission('granted', step: 'already');
-      await _moveToCurrentLocation(approximate: approximate);
+      // 다른 탭에 다녀온 것뿐이면 보던 지도를 둔다.
+      if (_session.needsLocation) {
+        await _moveToCurrentLocation(approximate: approximate);
+      }
     } else if (!firstLaunch) {
       Analytics.instance.locationPermission(
         current.isPermanentlyDenied ? 'permanently_denied' : 'denied',
@@ -324,6 +351,8 @@ class _MapScreenState extends ConsumerState<MapScreen> {
         _firstRunStage == _FirstRunStage.locating) {
       return;
     }
+    _locationSearch++;
+    _session.needsLocation = true;
     unawaited(_revisit(reopened));
   }
 
@@ -415,6 +444,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
   }
 
   void _browseMap() {
+    _session.needsLocation = false;
     setState(() => _firstRunStage = _FirstRunStage.browse);
   }
 
@@ -425,6 +455,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
   }
 
   void _dismissFirstRun() {
+    _session.needsLocation = false;
     setState(() {
       _relocating = false;
       _firstRunStage = _FirstRunStage.hidden;
@@ -438,6 +469,9 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     bool approximate = false,
     bool revisit = false,
   }) async {
+    final search = ++_locationSearch;
+    bool outdated() => !mounted || search != _locationSearch;
+    _session.needsLocation = true;
     final showNearby = _isFirstRun;
     final gestures = _gestures;
     if (showNearby) {
@@ -449,7 +483,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     try {
       // 직접 눌렀으면 끄고 있어도 위치를 요청해, 켤 수 있는 시스템 팝업이 뜨게 한다.
       if (!requested && !await Geolocator.isLocationServiceEnabled()) {
-        _onLocationUnavailable(showNearby);
+        if (!outdated()) _onLocationUnavailable(showNearby);
         return;
       }
 
@@ -460,13 +494,15 @@ class _MapScreenState extends ConsumerState<MapScreen> {
           const Duration(seconds: 2),
           onTimeout: () => null,
         );
-        if (last != null && (requested || gestures == _gestures)) {
+        if (last != null &&
+            !outdated() &&
+            (requested || gestures == _gestures)) {
           await _moveCamera(last.latitude, last.longitude);
         }
       }
 
       final position = await getCurrentPositionOnce();
-      if (!mounted ||
+      if (outdated() ||
           (showNearby
               ? _firstRunStage != _FirstRunStage.locating
               : !requested && gestures != _gestures)) {
@@ -487,7 +523,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
         );
       }
       await _moveCamera(position.latitude, position.longitude);
-      if (mounted && _firstRunStage == _FirstRunStage.locating) {
+      if (!outdated() && _firstRunStage == _FirstRunStage.locating) {
         // 대략적인 위치로는 가장 가까운 곳과 거리를 말할 수 없다.
         if (approximate) {
           _browseTarget = NLatLng(position.latitude, position.longitude);
@@ -500,7 +536,12 @@ class _MapScreenState extends ConsumerState<MapScreen> {
         });
       }
     } catch (_) {
-      _onLocationUnavailable(showNearby);
+      if (!outdated()) _onLocationUnavailable(showNearby);
+    } finally {
+      // 화면을 떠났거나 다른 화면이 닫힐 때까지 미뤘으면 아직 끝난 것이 아니다.
+      if (!outdated() && _pendingRevisit == null) {
+        _session.needsLocation = false;
+      }
     }
   }
 
@@ -567,6 +608,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
   void _onCameraChange(NCameraUpdateReason reason, bool isAnimated) {
     if (reason != NCameraUpdateReason.gesture) return;
     _gestures++;
+    _session.needsLocation = false;
     _browseTarget = null;
     if (_firstRunStage == _FirstRunStage.nearby ||
         _firstRunStage == _FirstRunStage.locating) {
@@ -1352,14 +1394,8 @@ class _MapScreenState extends ConsumerState<MapScreen> {
           // ── 네이버 지도 ──
           widget.mapBuilder(
             NaverMap(
-              options: const NaverMapViewOptions(
-                initialCameraPosition: NCameraPosition(
-                  target: NLatLng(
-                    AppConstants.defaultLat,
-                    AppConstants.defaultLng,
-                  ),
-                  zoom: 15,
-                ),
+              options: NaverMapViewOptions(
+                initialCameraPosition: _initialCamera,
               ),
               // Avoid the assertion reproduced during Android cluster transitions.
               clusterOptions: defaultTargetPlatform == TargetPlatform.android
@@ -1379,11 +1415,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
                 _updateMarkers(ref.read(mapProvider).filteredToiletList);
                 // 첫 onCameraIdle 이 컨트롤러 준비 전에 와서 무시되면, 위치 권한을
                 // 거부한 사용자는 지도를 움직이기 전까지 마커가 없다. 여기서 첫 로드를 보장한다.
-                if (_currentCameraPosition !=
-                    const NLatLng(
-                      AppConstants.defaultLat,
-                      AppConstants.defaultLng,
-                    )) {
+                if (_currentCameraPosition != _initialCamera.target) {
                   await _moveCamera(
                     _currentCameraPosition.latitude,
                     _currentCameraPosition.longitude,
