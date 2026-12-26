@@ -54,3 +54,30 @@ dart run tool/toilet_import/preview.dart \
 실제로 넣거나 지우는 일은 **승인을 받고 백업한 뒤** 마지막 줄을 `commit;`으로 바꿔서 합니다.
 이미 같은 `external_source`의 행이 있거나 행 수가 맞지 않으면 적재 SQL은 오류로 멈춥니다.
 적재 SQL이 마지막에 보여 주는 `seq` 목록을 저장해 두세요. 신고 행이 연결되어 있으면 되돌리기가 멈추거나 신고가 함께 지워질 수 있으니 외래 키 설정을 먼저 확인합니다.
+
+# 전국 자료로 나머지 빈 지역 채우기
+
+행안부 공중화장실 API(v2)에는 좌표가 없습니다. 앱에 없는 행을 골라 주소로 좌표를 붙이고, 위와 같은 규칙으로 거릅니다. **여기에도 DB에 쓰는 코드는 없습니다.**
+
+| 자료 | 받는 곳 | 쓰임 |
+|---|---|---|
+| 공중화장실정보 조회서비스 v2 | [15155058](https://www.data.go.kr/data/15155058/openapi.do), 인증키 필요 | 전국 화장실 목록 |
+| 상가(상권)정보 2026-09 | [15083033](https://www.data.go.kr/data/15083033/fileData.do), 가입 없이 받음, 이용허락범위 제한 없음. SHA-256 `c83b30e7a1d1144864a91d0e1818abf360f565972878d6e3c88d75ceafe2286a` | 주소별 건물 좌표 |
+
+```bash
+# 전국 자료 받기. 1,000행씩 약 54회. 키는 파일에서만 읽고 출력하지 않는다.
+dart run tool/toilet_import/fetch_national.dart <키 파일> <전국.jsonl>
+# 압축을 푼 CSV 폴더에서 주소별 좌표를 뽑는다. 약 1분.
+dart run tool/toilet_import/build_points.dart <CSV 폴더> <좌표.tsv>
+dart run tool/toilet_import/national_preview.dart \
+  --national <전국.jsonl> --points <좌표.tsv> --existing <toilet.jsonl> \
+  --boundaries <시군구.json> --out <저장소 밖 폴더> \
+  --planned <서울·제주 결과의 add.csv> [--region '경기 수원시'] [--write-sql]
+```
+
+- 기존 행과는 관리번호로 잇습니다. 지역이 합쳐져 가운데 지자체 코드만 바뀐 번호는 이름까지 같을 때 잇습니다.
+- 도로명주소나 지번이 정확히 맞는 좌표만 넣습니다. 같은 길의 이웃 번호로 찾은 좌표는 확인 필요로 둡니다.
+- 지도에 안 나오는 기존 행과 이름이 같으면 넣지 않습니다. 새로 넣기보다 그 행에 좌표를 채우는 편이 맞습니다.
+- `external_source`는 `mois_restroom_v2`, 민간은 `mois_restroom_v2_private`입니다.
+- 전화번호와 관리기관 칸은 받을 때 버립니다.
+- `build_points.dart`와 같은 모양의 TSV(`R/L, 시군구, 길이나 동, 본번, 부번, 위도, 경도`)를 만들면 도로명주소 위치정보요약DB 같은 다른 자료로 바꿀 수 있습니다.

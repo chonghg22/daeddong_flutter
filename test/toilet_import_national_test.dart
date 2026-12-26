@@ -1,0 +1,216 @@
+import 'package:daeddong/core/utils/opening_hours.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import '../tool/toilet_import/src/address.dart';
+import '../tool/toilet_import/src/csv.dart';
+import '../tool/toilet_import/src/filter.dart';
+import '../tool/toilet_import/src/hours.dart';
+import '../tool/toilet_import/src/national.dart';
+import '../tool/toilet_import/src/points.dart';
+import '../tool/toilet_import/src/records.dart';
+import '../tool/toilet_import/src/sql.dart';
+
+Map<String, dynamic> _api([Map<String, dynamic> override = const {}]) => {
+  'MNG_NO': '202437400000100001',
+  'OPN_ATMY_GRP_CD': '3740000',
+  'RSTRM_NM': '화서시장',
+  'LCTN_ROAD_NM_ADDR': '경기도 수원시 팔달구 일월로22번길 23 (화서동)',
+  'LCTN_LOTNO_ADDR': '경기도 수원시 팔달구 화서동 717',
+  'SE_NM': '개방화장실',
+  'RSTRM_PSN_SE_NM': '민간',
+  'OPN_HR': '정시',
+  'OPN_HR_DTL': '06:00~22:00',
+  'MALE_TOILT_CNT': '2',
+  'FEMALE_TOILT_CNT': '3',
+  'FEMALE_FRDBL_TOILT_CNT': '1',
+  'DIAP_EXCHCON_EN': 'N',
+  'TELNO': '010-1234-5678',
+  'MNG_INST_NM': '홍길동',
+  ...override,
+};
+
+ExistingRow _existing(String maNum, String name) => ExistingRow.fromJson({
+  'seq': 1,
+  'name': name,
+  'address': null,
+  'latitude': '35.1',
+  'longitude': '126.9',
+  'open_yn': 'Y',
+  'ma_num': maNum,
+});
+
+AddressPoints _points() => AddressPoints()
+  ..addRoad(roadKeyOf('경기도 수원시 팔달구 일월로22번길 23', '경기 수원시')!, 37.28, 126.99)
+  ..addRoad(roadKeyOf('경기도 수원시 장안로 172', '경기 수원시')!, 37.30, 127.00)
+  ..addRoad(roadKeyOf('경기도 수원시 장안로 175', '경기 수원시')!, 37.31, 127.01)
+  ..addLot(lotKeyOf('경기도 수원시 팔달구 매산로1가 18', '경기 수원시')!, 37.26, 127.0);
+
+void main() {
+  test('주소에서 시군구를 읽는다', () {
+    expect(regionOf('경기도 수원시 팔달구 효원로 1'), '경기 수원시');
+    expect(regionOf('경기도 수원특례시 권선구 금곡로73번길 33'), '경기 수원시');
+    expect(regionOf('경기도 영통구 센트럴타운로 103'), '경기 수원시');
+    expect(regionOf('전남광주통합특별시 서구 상무대로 1'), regionOf('광주광역시 서구 상무대로 1'));
+    expect(regionOf('세종특별자치시 한누리대로 1'), '세종 세종시');
+    expect(regionOf('함평군 함평읍 중앙길 1'), isNull);
+    expect(sidoNameOf('강원도 춘천시', '강원 춘천시'), '강원특별자치도');
+    expect(sidoNameOf('함평군 함평읍', '전남광주 함평군'), '전남광주통합특별시');
+  });
+
+  test('띄어 쓴 번길도 같은 길로 읽는다', () {
+    final a = roadKeyOf('경기도 수원시 장안구 장안로 89번길 47', '경기 수원시');
+    final b = roadKeyOf('경기도 수원시 장안구 장안로89번길 47 (정자동)', '경기 수원시');
+    expect(a, b);
+    expect((a!.name, a.main), ('장안로89번길', 47));
+  });
+
+  group('좌표 찾기', () {
+    test('도로명, 지번 순으로 찾는다', () {
+      final points = _points();
+      expect(
+        points.locate('경기도 수원시 팔달구 일월로22번길23', '')?.precision,
+        Precision.road,
+      );
+      expect(
+        points.locate('', '경기도 수원시 팔달구 매산로1가 18')?.precision,
+        Precision.lot,
+      );
+      expect(points.locate('경기도 수원시 없는로 1', ''), isNull);
+      expect(points.locate('경기도 성남시 장안로 172', ''), isNull);
+    });
+
+    test('이웃 번호는 같은 쪽을 먼저 고르고 따로 표시한다', () {
+      final found = _points().locate('경기도 수원시 장안구 장안로 174', '')!;
+      expect((found.lat, found.precision), (37.30, Precision.neighbor));
+      expect(_points().locate('경기도 수원시 장안로 190', ''), isNull);
+    });
+
+    test('시도가 빠진 주소는 관리하는 시군구로 찾는다', () {
+      expect(_points().locate('장안로 172', ''), isNull);
+      expect(
+        _points().locate('장안로 172', '', fallbackRegion: '경기 수원시')?.precision,
+        Precision.road,
+      );
+    });
+  });
+
+  test('운영시간을 앱 규칙에 맞게 바꾼다', () {
+    final noon = DateTime(2026, 12, 26, 12);
+    final cases = {
+      ('상시', ''): '운영중 · 24시간',
+      ('상시', '00:00-24:00'): '운영중 · 24시간',
+      ('정시', '00:00~00:00'): '운영중 · 24시간',
+      ('정시', '09:00∼18:00'): '운영중 · 09:00 ~ 18:00',
+      ('정시', '09~18시'): '운영중 · 09:00 ~ 18:00',
+      ('정시', '0900-1800'): '운영중 · 09:00 ~ 18:00',
+      ('정시', '10:00~23:.00'): '운영중 · 10:00 ~ 23:00',
+      ('정시', '정시(09:00~18:00)'): '운영중 · 09:00 ~ 18:00',
+      ('상시', '07:00~19:00'): '시간 미확인 · 상시 / 07:00~19:00',
+      ('정시', '평일 09:00~18:00'): '시간 미확인 · 평일 09:00~18:00',
+      ('정시', '18시간'): '시간 미확인 · 18시간',
+      ('불규칙', '09:00~18:00'): '시간 미확인 · 불규칙',
+      ('정시', '-'): '시간 미확인',
+      ('', ''): '시간 미확인',
+    };
+    cases.forEach((input, expected) {
+      final h = nationalHours(input.$1, input.$2);
+      expect(
+        OpeningHours.parse(h.open, h.close).summaryAt(noon),
+        expected,
+        reason: '$input',
+      );
+    });
+  });
+
+  group('행 변환', () {
+    final located = (lat: 37.28, lng: 126.99, precision: Precision.road);
+
+    test('민간은 이름을 나누고 연락처와 관리자 이름은 담지 않는다', () {
+      final row = nationalRow(_api(), located, managingRegion: '경기 수원시');
+      expect(row.source, '${nationalSource}_private');
+      expect((row.si, row.gungu, row.disabled), ('경기도', '수원시', true));
+      expect(row.hours, (open: '06:00', close: '22:00'));
+      final sql = buildLoadSql([row]);
+      expect(sql, isNot(contains('010-1234')));
+      expect(sql, isNot(contains('홍길동')));
+    });
+
+    test('쉬는 요일이 없는 낮 시간은 공원 등에서만 확정한다', () {
+      Hours hours(String name) => nationalRow(
+        _api({'RSTRM_NM': name, 'SE_NM': '공중화장실', 'OPN_HR_DTL': '09:00~18:00'}),
+        located,
+      ).hours;
+      expect(hours('화서공원'), (open: '09:00', close: '18:00'));
+      for (final name in ['화생주유소', '고등동행정복지센터']) {
+        expect(hours(name).open, isNull, reason: name);
+      }
+    });
+
+    test('미개방은 넣지 않는다', () {
+      expect(isNotOpen(_api({'OPN_HR': '미개방'})), isTrue);
+      expect(isNotOpen(_api({'OPN_HR_DTL': '임시폐쇄'})), isTrue);
+      expect(isNotOpen(_api()), isFalse);
+    });
+
+    test('이웃 건물 좌표와 관리 지역이 다른 행은 확인으로 둔다', () {
+      final boundaries = NationalBoundaries.fromGeoJson({
+        'features': [
+          for (final name in ['수원시팔달구', '수원시장안구'])
+            {
+              'properties': {'name': name, 'code': '31012'},
+              'geometry': {
+                'type': 'Polygon',
+                'coordinates': [
+                  [
+                    [126.9, 37.2],
+                    [127.1, 37.2],
+                    [127.1, 37.4],
+                    [126.9, 37.4],
+                    [126.9, 37.2],
+                  ],
+                ],
+              },
+            },
+        ].take(1).toList(),
+      });
+      Decision one(ImportRow row) =>
+          decide([row], [], boundaries.forRows([row])).single;
+      expect(one(nationalRow(_api(), located)).verdict, Verdict.add);
+      expect(
+        one(
+          nationalRow(_api(), (
+            lat: 37.28,
+            lng: 126.99,
+            precision: Precision.neighbor,
+          )),
+        ).reason,
+        '좌표가 같은 길의 이웃 건물',
+      );
+      expect(
+        one(nationalRow(_api(), located, managingRegion: '경기 용인시')).reason,
+        '관리 구와 주소의 구가 다름',
+      );
+      expect(one(nationalRow(_api(), null)).reason, '좌표 없음');
+    });
+  });
+
+  test('지자체 코드가 바뀐 관리번호도 이름이 같으면 이어진다', () {
+    final rows = [
+      _api({'MNG_NO': '202437400000100001'}),
+      _api({'MNG_NO': '202458550000100145', 'RSTRM_NM': '화순 터미널'}),
+      _api({'MNG_NO': '202458550000100146', 'RSTRM_NM': '다른 곳'}),
+    ];
+    expect(
+      linkedNumbers(rows, [
+        _existing('202437400000100001', '이름이 바뀐 곳'),
+        _existing('202449000000100145', '화순터미널'),
+        _existing('202449000000100146', '화순군청'),
+      ]),
+      {'202437400000100001', '202458550000100145'},
+    );
+  });
+
+  test('CSV 한 줄을 읽는다', () {
+    expect(parseCsvLine('\uFEFF"a,1",, "b ""c"""'), ['a,1', '', 'b "c"']);
+  });
+}

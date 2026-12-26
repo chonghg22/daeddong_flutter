@@ -2,9 +2,10 @@ import 'hours.dart';
 
 const seoulSource = 'seoul_oa22586';
 const jejuSource = 'jejusi_15110521';
+const nationalSource = 'mois_restroom_v2';
 
 /// 민간 개방은 이름을 달리해 공공과 따로 넣고 따로 되돌린다.
-String _sourceFor(String base, bool? isPrivate) =>
+String sourceFor(String base, bool? isPrivate) =>
     isPrivate == true ? '${base}_private' : base;
 
 /// 공개 파일의 한 행을 앱의 toilet 형식으로 바꾼 것.
@@ -38,6 +39,9 @@ class ImportRow {
   final bool cctv;
   final bool alarm;
 
+  /// 좌표가 이 주소가 아니라 이웃 건물의 것인지.
+  final bool approximate;
+
   const ImportRow({
     required this.source,
     required this.id,
@@ -59,6 +63,7 @@ class ImportRow {
     this.disabled = false,
     this.cctv = false,
     this.alarm = false,
+    this.approximate = false,
   });
 
   String get address => road.isNotEmpty ? road : lot;
@@ -80,7 +85,7 @@ ImportRow seoulRow(Map<String, String> r) {
   };
   final name = _squash(r['건물명']!);
   return ImportRow(
-    source: _sourceFor(seoulSource, isPrivate),
+    source: sourceFor(seoulSource, isPrivate),
     id: r['연번']!,
     name: name,
     lat: double.tryParse(r['y 좌표']!),
@@ -117,7 +122,7 @@ ImportRow jejuRow(Map<String, String> r) {
   final rawHours = r['개방 시간 정보']!;
   final hours = jejuHours(rawHours);
   return ImportRow(
-    source: _sourceFor(jejuSource, isPrivate),
+    source: sourceFor(jejuSource, isPrivate),
     id: r['데이터 코드']!,
     name: name,
     lat: double.tryParse(r['위도 좌표']!),
@@ -157,12 +162,16 @@ class ExistingRow {
   /// 지도 조회는 open_yn 이 Y 인 행만 돌려준다.
   final bool visible;
 
+  /// 행안부 관리번호. 예전에 적재한 행에만 있다.
+  final String? maNum;
+
   ExistingRow.fromJson(Map<String, dynamic> j)
     : seq = int.parse('${j['seq']}'),
       name = '${j['name'] ?? ''}',
       address = '${j['address'] ?? ''}',
       lat = double.tryParse('${j['latitude']}'),
       lng = double.tryParse('${j['longitude']}'),
+      maNum = j['ma_num'] as String?,
       visible =
           j['open_yn'] == 'Y' &&
           double.tryParse('${j['latitude']}') != null &&

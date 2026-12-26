@@ -152,9 +152,15 @@ Decision? _checkPlace(
   return null;
 }
 
-Decision _checkType(ImportRow row) => row.isPrivate == null
-    ? Decision(row, Verdict.review, '공공·민간 구분 없음')
-    : Decision(row, Verdict.add);
+Decision _checkType(ImportRow row) {
+  if (row.isPrivate == null) {
+    return Decision(row, Verdict.review, '공공·민간 구분 없음');
+  }
+  if (row.approximate) {
+    return Decision(row, Verdict.review, '좌표가 같은 길의 이웃 건물');
+  }
+  return Decision(row, Verdict.add);
+}
 
 (Verdict, String) _compare(_Place a, _Place b) {
   final meters = distanceMeters(a.lat, a.lng, b.lat, b.lng);
