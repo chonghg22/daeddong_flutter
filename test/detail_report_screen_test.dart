@@ -1,0 +1,203 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:daeddong/data/models/toilet_model.dart';
+import 'package:daeddong/data/repositories/toilet_repository.dart';
+import 'package:daeddong/features/detail/presentation/detail_screen.dart';
+import 'package:daeddong/features/favorites/providers/favorites_provider.dart';
+import 'package:daeddong/features/map/providers/map_provider.dart';
+import 'package:daeddong/features/report/presentation/report_screen.dart';
+import 'package:daeddong/features/report/providers/report_provider.dart';
+
+const _toilet = ToiletModel(
+  seq: 1,
+  name: '서울역 공중화장실',
+  address: '서울 중구 한강대로 405',
+  toiletType: '개방화장실',
+  babyYn: 'Y',
+  cctvYn: 'N',
+);
+
+class _Repository extends ToiletRepository {
+  final details = <Completer<ToiletModel>>[];
+  final reports = <Completer<void>>[];
+
+  @override
+  Future<ToiletModel> getToiletDetail({required int seq}) {
+    details.add(Completer());
+    return details.last.future;
+  }
+
+  @override
+  Future<void> submitReport({
+    required int toiletSeq,
+    required String toiletName,
+    required String reportType,
+    String? content,
+  }) {
+    reports.add(Completer());
+    return reports.last.future;
+  }
+}
+
+class _FailingFavorites extends FavoritesNotifier {
+  @override
+  Future<void> addFavorite(ToiletModel toilet) async =>
+      throw StateError('disk full');
+}
+
+void main() {
+  late _Repository repository;
+
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    repository = _Repository();
+  });
+
+  Future<void> pumpScreen(
+    WidgetTester tester,
+    Widget screen, {
+    List<Override> overrides = const [],
+    Size size = const Size(400, 1200),
+    double textScale = 1,
+  }) async {
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = textScale;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          toiletRepositoryProvider.overrideWithValue(repository),
+          ...overrides,
+        ],
+        child: MaterialApp(home: screen),
+      ),
+    );
+    await tester.pump();
+  }
+
+  const detail = DetailScreen(seq: 1);
+  const report = ReportScreen(seq: 1, toiletName: '서울역 공중화장실');
+
+  testWidgets('상세 응답이 없으면 시간 초과 뒤 재시도할 수 있다', (tester) async {
+    await pumpScreen(tester, detail);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+
+    await tester.pump(kToiletRequestTimeout);
+    await tester.pump();
+    expect(find.text('데이터를 불러오지 못했어요.'), findsOneWidget);
+
+    await tester.tap(find.text('재시도'));
+    await tester.pump();
+    repository.details.last.complete(_toilet);
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('길 안내'), findsOneWidget);
+  });
+
+  testWidgets('상세 응답 전에 나가도 오류가 나지 않는다', (tester) async {
+    for (final fail in [false, true]) {
+      await pumpScreen(tester, detail);
+      await tester.pumpWidget(const SizedBox());
+      if (fail) {
+        repository.details.last.completeError(Exception('offline'));
+      } else {
+        repository.details.last.complete(_toilet);
+      }
+      await tester.pump();
+    }
+    expect(repository.details, hasLength(2));
+  });
+
+  testWidgets('즐겨찾기를 저장하지 못하면 알리고, 버튼과 시설에 읽을 이름이 있다', (tester) async {
+    await pumpScreen(
+      tester,
+      detail,
+      overrides: [favoritesProvider.overrideWith((ref) => _FailingFavorites())],
+    );
+    repository.details.last.complete(_toilet);
+    await tester.pump();
+    await tester.pump();
+    expect(find.bySemanticsLabel(RegExp('기저귀 교환대\n있음')), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp('CCTV\n없음')), findsOneWidget);
+
+    await tester.tap(find.byTooltip('즐겨찾기 추가'));
+    await tester.pump();
+    expect(find.text('즐겨찾기를 저장하지 못했어요. 다시 시도해 주세요.'), findsOneWidget);
+    expect(find.byTooltip('즐겨찾기 추가'), findsOneWidget);
+  });
+
+  testWidgets('작은 화면에서 글꼴 200%여도 상세와 제보가 넘치지 않는다', (tester) async {
+    const size = Size(320, 568);
+    await pumpScreen(tester, detail, size: size, textScale: 2);
+    repository.details.last.complete(_toilet);
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('개방화장실'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox());
+    await pumpScreen(tester, report, size: size, textScale: 2);
+    expect(find.text('새로운 화장실이에요'), findsOneWidget);
+  });
+
+  testWidgets('제보 유형은 선택 상태를 읽어 주고 터치 높이가 48 이상이다', (tester) async {
+    await pumpScreen(tester, report);
+    final option = find.ancestor(
+      of: find.text('기타'),
+      matching: find.byType(InkWell),
+    );
+    expect(tester.getSize(option).height, greaterThanOrEqualTo(48));
+
+    SemanticsNode node() => tester.getSemantics(find.text('기타'));
+    expect(
+      node(),
+      isSemantics(
+        label: '기타',
+        hasCheckedState: true,
+        isChecked: false,
+        isInMutuallyExclusiveGroup: true,
+        hasTapAction: true,
+      ),
+    );
+    await tester.tap(find.text('기타'));
+    await tester.pump();
+    expect(node(), isSemantics(label: '기타', isChecked: true));
+  });
+
+  testWidgets('제보 응답이 없으면 알리고 다시 제출할 수 있다', (tester) async {
+    await pumpScreen(tester, report);
+    await tester.tap(find.text('기타'));
+    await tester.pump();
+    await tester.tap(find.text('제출'));
+    await tester.pump();
+    expect(find.text('제출'), findsNothing);
+
+    await tester.pump(kToiletRequestTimeout);
+    await tester.pump();
+    expect(find.text('잠시 후 다시 시도해주세요'), findsOneWidget);
+    expect(find.text('제출'), findsOneWidget);
+  });
+
+  test('제출 중에 다시 제출해도 요청은 한 번이고, 나간 뒤 응답도 안전하다', () async {
+    final notifier = ReportNotifier(repository);
+    Future<void> submit() => notifier.submitReport(
+      toiletSeq: 1,
+      toiletName: 'A',
+      reportType: '기타',
+    );
+    final first = submit();
+    await submit();
+    expect(repository.reports, hasLength(1));
+
+    notifier.dispose();
+    repository.reports.single.complete();
+    await first;
+  });
+}
