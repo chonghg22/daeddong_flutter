@@ -37,6 +37,24 @@
 
 User-Agent는 `Mozilla/5.0 (Linux; Android) DaeddongApp` 고정.
 
+### v13(1.0.0+13)에서 뜻이 바뀐 값
+
+이벤트 이름과 값은 같지만 PR #16·#18로 기록하는 조건이 달라졌다.
+
+| 이벤트 | v12까지 | v13부터 |
+| --- | --- | --- |
+| `location_permission`의 `result=granted` | 정확한 위치를 허용한 경우만. 대략적인 위치만 허용하면 `denied` 또는 `permanently_denied` | 대략적인 위치만 허용한 경우도 포함. 둘을 나누는 값은 없다 |
+| `first_run_result`의 `source=gps` | 주변에 화장실이 있으면 모두 닫혀 있어도 `found` | 지금 갈 만한 곳(운영중 또는 시간 미확인)이 있어야 `found`. 닫힌 곳(운영종료·미개방)뿐이면 `empty` |
+| `first_run_result`의 `source=map` | 불러온 목록에 화장실이 있으면 `found` | 같다. 닫힌 곳뿐이어도 `found` |
+
+v12 이하와 비교할 때
+
+- `granted` 비율이 올라도 사용자가 더 많이 허용했다는 뜻은 아닐 수 있다. 전에는 거부로 세던 대략적인 위치가 옮겨 온 몫이 있고, 그 크기는 이벤트로 알 수 없다.
+- `source=gps`의 `empty`가 늘어도 화장실 자료가 줄었다는 뜻이 아니다. 닫힌 곳뿐인 경우가 더해졌다. 처음 결과만 한 번 기록하므로, 범위를 넓혀 찾아도 `empty`로 남는다.
+- `source=gps`와 `source=map`의 `found`는 기준이 달라 서로 비교하지 않는다.
+- 대략적인 위치만 허용한 사용자의 조회 결과는 `gps`가 아니라 `map`으로 남는다. 위치를 확인하지 못하면 `gps`의 `location_unavailable`이다. 그래서 `granted` 수를 `source=gps` 결과의 분모로 쓰면 맞지 않는다.
+- 합치지 말고 `app_build`로 나눠 본다. `app_build`가 없는 이벤트는 v12 이하다.
+
 ## 보내지 않는 것
 
 위치 좌표, 기기 ID(Android ID 등), 광고 ID, 화장실 ID·이름·주소, 기기 모델·OS 버전, 화면 크기, 언어.
