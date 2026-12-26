@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import 'package:daeddong/core/constants/app_constants.dart';
+import 'package:daeddong/core/utils/safe_launch.dart';
 
 import 'package:daeddong/core/widgets/admob_banner_widget.dart';
 import 'package:daeddong/data/models/toilet_model.dart';
@@ -8,7 +12,9 @@ import 'package:daeddong/features/favorites/providers/favorites_provider.dart';
 import 'package:daeddong/features/my_toilets/my_toilets_list.dart';
 
 class FavoritesScreen extends ConsumerWidget {
-  const FavoritesScreen({super.key});
+  final UrlLaunchFn launcher;
+
+  const FavoritesScreen({super.key, this.launcher = launchUrl});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -34,6 +40,15 @@ class FavoritesScreen extends ConsumerWidget {
                           )
                         : const SizedBox.shrink(),
                   ),
+                PopupMenuButton<void>(
+                  tooltip: '더보기',
+                  itemBuilder: (_) => [
+                    PopupMenuItem<void>(
+                      onTap: () => _openPrivacyPolicy(context),
+                      child: const Text('개인정보처리방침'),
+                    ),
+                  ],
+                ),
               ],
               bottom: const TabBar(
                 tabs: [
@@ -67,6 +82,18 @@ class FavoritesScreen extends ConsumerWidget {
           );
         },
       ),
+    );
+  }
+
+  Future<void> _openPrivacyPolicy(BuildContext context) async {
+    final opened = await safeLaunchUrl(
+      Uri.parse(AppConstants.privacyPolicyUrl),
+      mode: LaunchMode.externalApplication,
+      launcher: launcher,
+    );
+    if (opened || !context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('개인정보처리방침을 열 수 없어요.')),
     );
   }
 

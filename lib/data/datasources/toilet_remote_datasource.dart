@@ -3,7 +3,11 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:daeddong/data/models/toilet_model.dart';
 
 class ToiletRemoteDataSource {
-  SupabaseClient get _supabase => Supabase.instance.client;
+  final SupabaseClient? _client;
+
+  ToiletRemoteDataSource([this._client]);
+
+  SupabaseClient get _supabase => _client ?? Supabase.instance.client;
 
   Future<List<ToiletModel>> getToiletList({
     required double latitude,
@@ -29,13 +33,12 @@ class ToiletRemoteDataSource {
   Future<ToiletModel> getToiletDetail({required int seq}) async {
     debugPrint('[Supabase] getToiletDetail seq=$seq');
 
-    final result = await _supabase
-        .from('toilet')
-        .select()
-        .eq('seq', seq)
-        .single();
+    // maybeSingle() 은 깨진 응답도 0행처럼 null 로 돌려준다. 목록으로 받으면 깨진 응답은
+    // 목록이 아니라서 오류가 되고, 정상 응답이 비었을 때만 없어진 화장실이 된다.
+    final rows = await _supabase.from('toilet').select().eq('seq', seq).limit(1);
+    if (rows.isEmpty) throw ToiletNotFoundException(seq);
 
-    return ToiletModel.fromJson(result);
+    return ToiletModel.fromJson(rows.first);
   }
 
   Future<void> submitReport({
