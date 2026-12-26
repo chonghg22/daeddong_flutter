@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -6,6 +7,8 @@ import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import 'package:daeddong/core/analytics/analytics.dart';
+import 'package:daeddong/core/analytics/umami_client.dart';
 import 'package:daeddong/data/models/toilet_model.dart';
 
 import 'map_harness.dart';
@@ -71,10 +74,7 @@ void main() {
       expect(harness.geolocator.positionRequests, 0);
 
       harness.permission = PermissionStatus.granted;
-      tester.binding
-        ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
-        ..handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-      await harness.settle();
+      await harness.leaveAndReturn();
       expect(harness.geolocator.positionRequests, 1);
       harness.geolocator.locate(35.1796, 129.0756);
       await harness.settle();
@@ -114,7 +114,74 @@ void main() {
       expect(harness.controller.camera.target.latitude, 35.1796);
     });
 
-    testWidgets('위치를 찾는 동안 지도를 옮기면 되돌리지 않는다', (tester) async {
+    testWidgets('대략적인 위치에서 카드의 "위치 설정 열기"는 설정을 연다', (tester) async {
+      final harness = MapHarness(tester)
+        ..permissionAfterRequest = PermissionStatus.permanentlyDenied
+        ..geolocatorAfterRequest = LocationPermission.whileInUse;
+      harness.repository.toilets = [_toilet];
+      await harness.pump();
+      await tester.tap(find.text('내 위치로 찾기'));
+      await harness.settle();
+      harness.geolocator.locate(35.1796, 129.0756);
+      await harness.settle();
+      await tester.tap(find.text('위치 설정 열기'));
+      await harness.settle();
+      expect(harness.settingsOpened, 1);
+
+      // 그대로 돌아오면 다시 찾지 않고, 정확한 위치로 바꾸면 찾는다.
+      await harness.leaveAndReturn();
+      expect(harness.geolocator.positionRequests, 1);
+      await tester.tap(find.text('위치 설정 열기'));
+      await harness.settle();
+      harness.permission = PermissionStatus.granted;
+      await harness.leaveAndReturn();
+      harness.geolocator.locate(37.5665, 126.978);
+      await harness.settle();
+      expect(find.text('열린 곳'), findsOneWidget);
+    });
+
+    testWidgets('대략적인 위치로 옮기기 전 지역의 목록을 결과로 기록하지 않는다', (tester) async {
+      final sent = <Map<String, dynamic>>[];
+      final previous = Analytics.instance;
+      addTearDown(() => Analytics.instance = previous);
+      Analytics.instance = Analytics(
+        client: UmamiClient(
+          config: const UmamiConfig(host: 'http://localhost', websiteId: 'w'),
+          sessionId: 's',
+          userAgent: 'test',
+          sender: (_, body, _) async {
+            sent.add(jsonDecode(body)['payload'] as Map<String, dynamic>);
+            return true;
+          },
+        ),
+      );
+      final harness = MapHarness(tester)
+        ..permissionAfterRequest = PermissionStatus.denied
+        ..geolocatorAfterRequest = LocationPermission.whileInUse;
+      harness.repository.toilets = [_toilet];
+      await harness.pump();
+      await tester.tap(find.text('내 위치로 찾기'));
+      await harness.settle();
+      harness.repository.toilets = const [];
+      harness.geolocator.locate(35.1796, 129.0756);
+      await harness.settle();
+      await harness.settle();
+      final results = sent.where((e) => e['name'] == 'first_run_result');
+      expect(results.map((e) => e['data']['result']), ['empty']);
+    });
+
+    testWidgets('직접 누른 뒤에는 관성으로 지도가 움직여도 내 위치로 옮긴다', (tester) async {
+      final harness = MapHarness(tester, firstLaunch: false);
+      await harness.pump();
+      await tester.tap(find.byTooltip('내 위치'));
+      await harness.settle();
+      await harness.drag(35.1796, 129.0756);
+      harness.geolocator.locate(37.33317, 126.80723);
+      await harness.settle();
+      expect(harness.controller.camera.target.latitude, 37.33317);
+    });
+
+    testWidgets('앱을 켤 때 위치를 찾는 동안 지도를 옮기면 되돌리지 않는다', (tester) async {
       final harness = MapHarness(tester, firstLaunch: false)
         ..permission = PermissionStatus.granted;
       await harness.pump();
@@ -157,6 +224,46 @@ void main() {
       expect(harness.repository.requests.last.lng, 127.01);
       expect(find.text('근처 화장실을 찾는 중이에요'), findsNothing);
     });
+
+    testWidgets('대략적인 위치도 돌아와서 옮긴다', (tester) async {
+      final harness = MapHarness(tester)
+        ..permissionAfterRequest = PermissionStatus.denied
+        ..geolocatorAfterRequest = LocationPermission.whileInUse;
+      await harness.pump();
+      await tester.tap(find.text('내 위치로 찾기'));
+      await harness.settle();
+      await harness.visitMyToilet(
+        during: () => harness.geolocator.locate(35.1796, 129.0756),
+      );
+      expect(harness.controller.camera.target.latitude, 35.1796);
+      expect(harness.repository.requests.last.lat, 35.1796);
+    });
+  });
+
+  testWidgets('추천한 곳이 닫힌 뒤 앱에 돌아오면 다시 고른다', (tester) async {
+    final harness = MapHarness(tester)..now = DateTime(2026, 12, 23, 17, 50);
+    harness.repository.toilets = const [
+      ToiletModel(
+        seq: 5,
+        name: '저녁에 닫는 곳',
+        latitude: 37.5665,
+        longitude: 126.978,
+        openTime: '정시',
+        closeTime: '09:00~18:00',
+      ),
+      _toilet,
+    ];
+    await harness.pump();
+    await tester.tap(find.text('내 위치로 찾기'));
+    await harness.settle();
+    harness.geolocator.locate(37.5665, 126.978);
+    await harness.settle();
+    expect(find.text('저녁에 닫는 곳'), findsOneWidget);
+
+    harness.now = DateTime(2026, 12, 23, 20);
+    await harness.leaveAndReturn();
+    expect(find.text('저녁에 닫는 곳'), findsNothing);
+    expect(find.text('열린 곳'), findsOneWidget);
   });
 
   group('네트워크', () {
@@ -228,6 +335,63 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  // 스크롤하지 않고 버튼과 추천 이름이 보여야 한다.
+  for (final (size, scale) in const [
+    (Size(640, 360), 1.0),
+    (Size(640, 360), 2.0),
+    (Size(800, 360), 1.0),
+    (Size(915, 412), 1.0),
+    (Size(320, 568), 2.0),
+    (Size(360, 640), 1.0),
+  ]) {
+    testWidgets('${size.width.toInt()}x${size.height.toInt()} 글꼴 $scale배: '
+        '첫 실행 버튼과 추천이 바로 보인다', (tester) async {
+      _useScreen(tester, size, scale);
+      final harness = MapHarness(tester);
+      harness.repository.toilets = [_toilet];
+      await harness.pump(app: harness.shell);
+
+      void expectVisible(Finder finder, {bool topOnly = false}) {
+        final rect = tester.getRect(finder);
+        expect(rect.top, greaterThanOrEqualTo(24 + 52), reason: '$finder');
+        for (final y in [rect.top + 1, if (!topOnly) rect.bottom - 1]) {
+          final inside = Offset(rect.center.dx, y);
+          final hits = tester.hitTestOnBinding(inside).path;
+          expect(
+            hits.any((entry) => entry.target == tester.renderObject(finder)),
+            isTrue,
+            reason: '$finder $inside',
+          );
+        }
+      }
+
+      // 큰 글꼴에서는 제목이 두 줄이 될 수 있어 첫 줄만 본다.
+      expectVisible(find.text('가까운 화장실을 찾아요'), topOnly: scale > 1);
+      expectVisible(find.text('내 위치로 찾기'));
+      expectVisible(find.text('지도에서 찾기'));
+      await tester.drag(
+        find.text('가까운 화장실을 찾아요'),
+        const Offset(0, -60),
+        warnIfMissed: false,
+      );
+      await tester.tap(find.text('내 위치로 찾기'));
+      await harness.settle();
+      harness.geolocator.locate(37.5665, 126.978);
+      await harness.settle();
+      expectVisible(find.text('열린 곳'));
+      expectVisible(find.text('길 안내'));
+      expectVisible(find.byTooltip('내 위치'));
+      expectVisible(find.byIcon(Icons.add));
+      if (scale == 1) {
+        expectVisible(find.textContaining('직선거리'));
+        await tester.tap(find.text('화장실 정보'));
+        await harness.settle();
+        expectVisible(find.text('상세보기'));
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   group('접근성', () {
     testWidgets('필터 칩은 켜짐 여부를 읽어 주는 버튼이고 충분히 크다', (tester) async {
       final semantics = tester.ensureSemantics();
@@ -278,13 +442,10 @@ void main() {
         final harness = MapHarness(tester);
         harness.repository.toilets = [_toilet];
         await harness.pump();
-        await tester.ensureVisible(find.text('내 위치로 찾기'));
         await tester.tap(find.text('내 위치로 찾기'));
         await harness.settle();
         harness.geolocator.locate(37.5665, 126.978);
         await harness.settle();
-        await tester.ensureVisible(find.text('화장실 정보'));
-        await tester.pump();
         expect(find.text('필터').hitTestable(), findsOneWidget);
         await tester.tap(find.text('화장실 정보'));
         await harness.settle();

@@ -50,9 +50,11 @@ class MapHarness {
   PermissionStatus permissionAfterRequest = PermissionStatus.granted;
   LocationPermission geolocatorAfterRequest = LocationPermission.denied;
   int settingsOpened = 0;
+  DateTime now = DateTime(2026, 12, 23, 12);
   late NaverMap map;
 
   Widget get screen => MapScreen(
+    now: () => now,
     mapBuilder: (map) {
       this.map = map;
       return const SizedBox.expand();
@@ -71,6 +73,30 @@ class MapHarness {
     );
     controller.onIdle = () => map.onCameraIdle?.call();
     map.onMapReady!(controller);
+    await settle();
+  }
+
+  /// 앱처럼 상태바와 하단 탭이 있는 화면.
+  Widget get shell {
+    tester.view.padding = const FakeViewPadding(top: 24);
+    return MaterialApp(
+      home: Scaffold(
+        body: screen,
+        bottomNavigationBar: BottomNavigationBar(
+          items: const [
+            BottomNavigationBarItem(icon: Icon(Icons.map), label: '지도'),
+            BottomNavigationBarItem(icon: Icon(Icons.favorite), label: '즐겨찾기'),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 앱을 잠깐 떠났다가 돌아온다.
+  Future<void> leaveAndReturn() async {
+    tester.binding
+      ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+      ..handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await settle();
   }
 

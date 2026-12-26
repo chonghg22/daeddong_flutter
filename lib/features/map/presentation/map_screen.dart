@@ -36,10 +36,16 @@ final _initialMapSeenProvider = StateProvider<bool>((ref) => false);
 enum _FirstRunStage { hidden, intro, locating, browse, nearby }
 
 class MapScreen extends ConsumerStatefulWidget {
-  const MapScreen({super.key, @visibleForTesting this.mapBuilder = _showMap});
+  const MapScreen({
+    super.key,
+    @visibleForTesting this.mapBuilder = _showMap,
+    @visibleForTesting this.now = DateTime.now,
+  });
 
   /// 네이버 지도는 Android·iOS 에서만 그려져, 테스트에서는 다른 위젯으로 바꾼다.
   final Widget Function(NaverMap map) mapBuilder;
+
+  final DateTime Function() now;
 
   static Widget _showMap(NaverMap map) => map;
 
@@ -81,10 +87,17 @@ class _MapScreenState extends ConsumerState<MapScreen> {
   /// 지도가 멈췄지만 아직 그 자리의 목록을 부르지 않았는지.
   bool _loadPending = false;
 
-  /// 내 화장실 화면이 열려 있어 추천할 위치로 지도를 옮기지 못했는지.
-  bool _nearbyMovePending = false;
+  /// 내 화장실 화면이 열려 있어 아직 옮기지 못한 위치.
+  NLatLng? _deferredMove;
 
-  /// 손으로 지도를 움직인 횟수. 위치를 찾는 사이에 움직였는지 본다.
+  /// 대략적인 위치만 허용한 상태인지.
+  bool _approximateOnly = false;
+
+  /// 대략적인 위치로 옮기는 중인 자리. 이 자리의 목록이 올 때까지는 이전 지역의
+  /// 목록을 첫 실행 결과로 보지 않는다.
+  NLatLng? _browseTarget;
+
+  /// 손으로 지도를 움직인 횟수. 앱을 켤 때 위치를 찾는 사이에 움직였는지 본다.
   int _gestures = 0;
   ProviderSubscription<AsyncValue<List<MyToilet>>>? _myToiletsSubscription;
   final _personalMarkers = <String, NMarker>{};
@@ -184,13 +197,15 @@ class _MapScreenState extends ConsumerState<MapScreen> {
   /// Android 에서 "대략적인 위치"만 허용했는지. permission_handler 는 이때도 거부로
   /// 알려 주지만 지도를 근처로 옮길 만큼의 위치는 받을 수 있다.
   Future<bool> _hasOnlyApproximate(PermissionStatus status) async {
-    if (status.isGranted) return false;
+    if (status.isGranted) return _approximateOnly = false;
     final permission = await Geolocator.checkPermission();
-    return permission == LocationPermission.whileInUse ||
+    return _approximateOnly =
+        permission == LocationPermission.whileInUse ||
         permission == LocationPermission.always;
   }
 
-  Future<void> _requestLocation() async {
+  /// [openSettings] 면 대략적인 위치를 쓸 수 있어도, 더 물을 수 없을 때 설정을 연다.
+  Future<void> _requestLocation({bool openSettings = false}) async {
     if (_requestingLocation) return;
     if (_firstRunStage == _FirstRunStage.intro) {
       Analytics.instance.firstRunChoice(FirstRunChoice.useLocation);
@@ -199,7 +214,8 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     try {
       var status = await Permission.location.status;
       if (!mounted) return;
-      if (status.isPermanentlyDenied && !await _hasOnlyApproximate(status)) {
+      if (status.isPermanentlyDenied &&
+          (openSettings || !await _hasOnlyApproximate(status))) {
         if (!mounted) return;
         setState(() => _locationPermission = status);
         _waitingForSettings = true;
@@ -232,17 +248,21 @@ class _MapScreenState extends ConsumerState<MapScreen> {
   }
 
   void _onResume() {
+    // 추천한 곳이 그사이 닫혔을 수 있다.
+    if (_firstRunStage != _FirstRunStage.hidden) setState(() {});
     if (!_waitingForSettings) return;
     _waitingForSettings = false;
     unawaited(_checkSettingsResult());
   }
 
   Future<void> _checkSettingsResult() async {
+    final wasApproximate = _approximateOnly;
     final status = await Permission.location.status;
     final approximate = await _hasOnlyApproximate(status);
     if (!mounted) return;
     setState(() => _locationPermission = status);
-    if (status.isGranted || approximate) {
+    // 대략적인 위치 그대로 돌아왔으면 보던 지도를 둔다.
+    if (status.isGranted || (approximate && !wasApproximate)) {
       await _moveToCurrentLocation(requested: true, approximate: approximate);
     }
   }
@@ -287,7 +307,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
           const Duration(seconds: 2),
           onTimeout: () => null,
         );
-        if (last != null && gestures == _gestures) {
+        if (last != null && (requested || gestures == _gestures)) {
           await _moveCamera(last.latitude, last.longitude);
         }
       }
@@ -296,17 +316,17 @@ class _MapScreenState extends ConsumerState<MapScreen> {
       if (!mounted ||
           (showNearby
               ? _firstRunStage != _FirstRunStage.locating
-              : gestures != _gestures)) {
+              : !requested && gestures != _gestures)) {
         return;
       }
-      final moved = await _moveCamera(position.latitude, position.longitude);
+      await _moveCamera(position.latitude, position.longitude);
       if (mounted && _firstRunStage == _FirstRunStage.locating) {
         // 대략적인 위치로는 가장 가까운 곳과 거리를 말할 수 없다.
         if (approximate) {
+          _browseTarget = NLatLng(position.latitude, position.longitude);
           _browseMap();
           return;
         }
-        _nearbyMovePending = !moved;
         setState(() {
           _nearbyOrigin = NLatLng(position.latitude, position.longitude);
           _firstRunStage = _FirstRunStage.nearby;
@@ -333,16 +353,19 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     }
   }
 
-  /// 내 화장실 화면이 열려 있으면 옮기지 않고 false 를 돌려준다.
-  Future<bool> _moveCamera(double lat, double lng) async {
-    if (!mounted || _publicLoads.ticket == null) return false;
+  /// 내 화장실 화면이 열려 있으면 돌아온 뒤에 옮긴다.
+  Future<void> _moveCamera(double lat, double lng) async {
+    if (!mounted) return;
     final latLng = NLatLng(lat, lng);
+    if (_publicLoads.ticket == null) {
+      _deferredMove = latLng;
+      return;
+    }
     _currentCameraPosition = latLng;
     _currentZoom = 15;
     await _mapController?.updateCamera(
       NCameraUpdate.withParams(target: latLng, zoom: 15),
     );
-    return true;
   }
 
   // ─────────────────────── 화장실 데이터 로드 ────────────────────────
@@ -367,6 +390,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
   void _onCameraChange(NCameraUpdateReason reason, bool isAnimated) {
     if (reason != NCameraUpdateReason.gesture) return;
     _gestures++;
+    _browseTarget = null;
     if (_firstRunStage == _FirstRunStage.nearby ||
         _firstRunStage == _FirstRunStage.locating) {
       _browseMap();
@@ -413,19 +437,16 @@ class _MapScreenState extends ConsumerState<MapScreen> {
       await operation();
     } finally {
       _publicLoads.resume();
-      if (mounted) {
-        final origin = _nearbyOrigin;
-        if (_nearbyMovePending &&
-            _firstRunStage == _FirstRunStage.nearby &&
-            origin != null) {
-          unawaited(_moveCamera(origin.latitude, origin.longitude));
-        } else if (!_mapReady || _loadPending) {
-          // 열기 직전에 옮긴 자리는 아직 부르지 않았다.
-          unawaited(_onCameraIdle());
-        }
-        _nearbyMovePending = false;
-      }
+      unawaited(_resumePublicMap());
     }
+  }
+
+  /// 내 화장실 화면이 열려 있는 동안 미룬 이동과 불러오기를 마저 한다.
+  Future<void> _resumePublicMap() async {
+    final target = _deferredMove;
+    _deferredMove = null;
+    if (target != null) await _moveCamera(target.latitude, target.longitude);
+    if (mounted && (!_mapReady || _loadPending)) await _onCameraIdle();
   }
 
   Future<void> _createMyToilet([
@@ -598,6 +619,9 @@ class _MapScreenState extends ConsumerState<MapScreen> {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
+      // 낮은 화면에서도 버튼까지 보이게 화면 절반 제한을 푼다.
+      isScrollControlled: true,
+      useSafeArea: true,
       builder: (ctx) => _ToiletBottomSheet(
         toilet: toilet,
         onDetailTap: toilet.seq == null
@@ -844,11 +868,26 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     });
   }
 
+  /// 지금 목록이 [target] 주변을 불러온 결과인지.
+  bool _isLoadedAt(NLatLng target, MapState state) {
+    final center = state.loadedCenter;
+    return center != null &&
+        Geolocator.distanceBetween(
+              target.latitude,
+              target.longitude,
+              center.latitude,
+              center.longitude,
+            ) <=
+            25;
+  }
+
   Widget _buildFirstRunCard(MapState state) {
     final locationAction = _locationPermission?.isPermanentlyDenied == true
         ? '위치 설정 열기'
         : '내 위치로 찾기';
-    final requestLocation = _requestingLocation ? null : _requestLocation;
+    final requestLocation = _requestingLocation
+        ? null
+        : () => _requestLocation(openSettings: true);
 
     switch (_firstRunStage) {
       case _FirstRunStage.hidden:
@@ -874,8 +913,12 @@ class _MapScreenState extends ConsumerState<MapScreen> {
           loading: true,
         );
       case _FirstRunStage.browse:
-        if (state.error != null) return _buildFirstRunError(FirstRunSource.map);
-        if (state.loadedCenter != null && !state.isLoading) {
+        final target = _browseTarget;
+        final arrived = target == null || _isLoadedAt(target, state);
+        if (arrived && state.error != null) {
+          return _buildFirstRunError(FirstRunSource.map);
+        }
+        if (arrived && state.loadedCenter != null && !state.isLoading) {
           if (state.filteredToiletList.isEmpty) {
             return _buildFirstRunEmpty(state, FirstRunSource.map);
           }
@@ -894,16 +937,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
         );
       case _FirstRunStage.nearby:
         final origin = _nearbyOrigin!;
-        final center = state.loadedCenter;
-        if (state.isLoading ||
-            center == null ||
-            Geolocator.distanceBetween(
-                  origin.latitude,
-                  origin.longitude,
-                  center.latitude,
-                  center.longitude,
-                ) >
-                25) {
+        if (state.isLoading || !_isLoadedAt(origin, state)) {
           return FirstRunCard(
             icon: Icons.wc_rounded,
             title: '근처 화장실을 찾는 중이에요',
@@ -920,7 +954,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
           state.filteredToiletList,
           latitude: origin.latitude,
           longitude: origin.longitude,
-          now: DateTime.now(),
+          now: widget.now(),
         );
         if (pick == null) {
           return _buildFirstRunEmpty(state, FirstRunSource.gps);
@@ -1010,13 +1044,69 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     );
   }
 
-  /// 큰 글꼴이나 가로 화면에서 카드가 필터 바를 덮지 않게, 넘치면 안에서 스크롤한다.
-  Widget _fitCard(Widget card) => Align(
-    alignment: Alignment.bottomCenter,
-    child: SingleChildScrollView(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      child: card,
-    ),
+  /// 안내 카드와 아래 두 버튼. 카드는 필터 바를 덮지 않는 높이 안에서 줄어든다.
+  Widget _buildBottomControls(Widget? card) => LayoutBuilder(
+    builder: (context, constraints) {
+      final showButtons = _mapController != null;
+      final location = FloatingActionButton(
+        heroTag: 'map-location',
+        tooltip: '내 위치',
+        onPressed: _requestingLocation ? null : _requestLocation,
+        child: const Icon(Icons.my_location),
+      );
+      // 가로 화면은 카드를 버튼 위에 쌓을 높이가 없어 버튼 사이에 둔다.
+      final sideways =
+          card != null &&
+          constraints.maxHeight < 260 &&
+          constraints.maxWidth >= 560;
+      // 큰 글꼴이면 카드 폭이 모자라 아이콘만 남긴다.
+      final iconOnly =
+          sideways && MediaQuery.textScalerOf(context).scale(14) > 18;
+      final add = FloatingActionButton.extended(
+        tooltip: iconOnly ? '내 화장실' : null,
+        isExtended: !iconOnly,
+        onPressed: () => unawaited(_createMyToilet()),
+        icon: const Icon(Icons.add),
+        label: const Text('내 화장실'),
+      );
+      if (sideways) {
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            if (showButtons) ...[location, const SizedBox(width: 12)],
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: card,
+              ),
+            ),
+            if (showButtons) ...[const SizedBox(width: 12), add],
+          ],
+        );
+      }
+      return Column(
+        mainAxisAlignment: MainAxisAlignment.end,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (card != null)
+            Flexible(
+              child: Padding(
+                padding: const EdgeInsets.only(top: 8, bottom: 10),
+                child: card,
+              ),
+            ),
+          SizedBox(
+            height: 56,
+            child: showButtons
+                ? Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [location, add],
+                  )
+                : null,
+          ),
+        ],
+      );
+    },
   );
 
   // ────────────────────────────── UI ───────────────────────────────
@@ -1155,48 +1245,20 @@ class _MapScreenState extends ConsumerState<MapScreen> {
               ),
             ),
 
-          if (mapState.unknownHoursOffer > 0 &&
-              mapState.error == null &&
-              !showFirstRun)
-            Positioned(
-              top: topPadding + _kFilterBarHeight,
-              bottom: bannerHeight + 70,
-              left: 0,
-              right: 0,
-              child: _fitCard(_buildNoOpenToiletCard(mapState)),
+          // ── 안내 카드 · 내 위치 · 내 화장실 ──
+          Positioned(
+            top: topPadding + _kFilterBarHeight,
+            bottom: bannerHeight + 12,
+            left: 16,
+            right: 16,
+            child: _buildBottomControls(
+              showFirstRun
+                  ? _buildFirstRunCard(mapState)
+                  : mapState.unknownHoursOffer > 0 && mapState.error == null
+                  ? _buildNoOpenToiletCard(mapState)
+                  : null,
             ),
-
-          if (showFirstRun)
-            Positioned(
-              top: topPadding + _kFilterBarHeight,
-              bottom: bannerHeight + 70,
-              left: 0,
-              right: 0,
-              child: _fitCard(_buildFirstRunCard(mapState)),
-            ),
-
-          if (_mapController != null)
-            Positioned(
-              bottom: bannerHeight + 12,
-              left: 16,
-              child: FloatingActionButton(
-                heroTag: 'map-location',
-                tooltip: '내 위치',
-                onPressed: _requestingLocation ? null : _requestLocation,
-                child: const Icon(Icons.my_location),
-              ),
-            ),
-
-          if (_mapController != null)
-            Positioned(
-              bottom: bannerHeight + 12,
-              right: 16,
-              child: FloatingActionButton.extended(
-                onPressed: () => unawaited(_createMyToilet()),
-                icon: const Icon(Icons.add),
-                label: const Text('내 화장실'),
-              ),
-            ),
+          ),
 
           // ── AdMob 배너 ──
           const Positioned(
