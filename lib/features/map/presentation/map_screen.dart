@@ -18,6 +18,7 @@ import 'package:daeddong/core/widgets/admob_banner_widget.dart';
 import 'package:daeddong/data/models/toilet_model.dart';
 import 'package:daeddong/features/favorites/providers/favorites_provider.dart';
 import 'package:daeddong/features/map/presentation/first_run_card.dart';
+import 'package:daeddong/features/map/presentation/first_run_pick.dart';
 import 'package:daeddong/features/map/presentation/marker_diff.dart';
 import 'package:daeddong/features/map/providers/map_provider.dart';
 import 'package:daeddong/features/map/presentation/public_map_load_gate.dart';
@@ -35,7 +36,12 @@ final _initialMapSeenProvider = StateProvider<bool>((ref) => false);
 enum _FirstRunStage { hidden, intro, locating, browse, nearby }
 
 class MapScreen extends ConsumerStatefulWidget {
-  const MapScreen({super.key});
+  const MapScreen({super.key, @visibleForTesting this.mapBuilder = _showMap});
+
+  /// 네이버 지도는 Android·iOS 에서만 그려져, 테스트에서는 다른 위젯으로 바꾼다.
+  final Widget Function(NaverMap map) mapBuilder;
+
+  static Widget _showMap(NaverMap map) => map;
 
   @override
   ConsumerState<MapScreen> createState() => _MapScreenState();
@@ -848,35 +854,16 @@ class _MapScreenState extends ConsumerState<MapScreen> {
         }
         if (state.error != null) return _buildFirstRunError(FirstRunSource.gps);
 
-        ToiletModel? closest;
-        var distance = double.infinity;
-        for (final toilet in state.filteredToiletList) {
-          final lat = toilet.latitude;
-          final lng = toilet.longitude;
-          if (lat == null ||
-              lng == null ||
-              !lat.isFinite ||
-              !lng.isFinite ||
-              lat.abs() > 90 ||
-              lng.abs() > 180 ||
-              (lat == 0 && lng == 0)) {
-            continue;
-          }
-          final meters = Geolocator.distanceBetween(
-            origin.latitude,
-            origin.longitude,
-            lat,
-            lng,
-          );
-          if (meters < distance) {
-            closest = toilet;
-            distance = meters;
-          }
-        }
-        final toilet = closest;
-        if (toilet == null) {
+        final pick = pickFirstRunToilet(
+          state.filteredToiletList,
+          latitude: origin.latitude,
+          longitude: origin.longitude,
+          now: DateTime.now(),
+        );
+        if (pick == null) {
           return _buildFirstRunEmpty(state, FirstRunSource.gps);
         }
+        final (:toilet, meters: distance, :status) = pick;
         _reportFirstRunResultOnFrame(FirstRunSource.gps, FirstRunOutcome.found);
         final name = toilet.name?.trim();
         final distanceLabel = distance < 1000
@@ -885,7 +872,9 @@ class _MapScreenState extends ConsumerState<MapScreen> {
         return FirstRunCard(
           icon: Icons.wc_rounded,
           title: name == null || name.isEmpty ? '가까운 화장실' : name,
-          description: '가장 가까운 화장실 · 직선거리 약 $distanceLabel',
+          description: status == OperatingStatus.open
+              ? '지금 운영중인 가장 가까운 화장실 · 직선거리 약 $distanceLabel'
+              : '운영시간 미확인 · 직선거리 약 $distanceLabel',
           primaryLabel: '길 안내',
           primaryIcon: Icons.directions_outlined,
           onPrimary: () => _showNavigationDialog(toilet),
@@ -903,7 +892,12 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     final canZoomOut = _currentZoom >= 13;
     return FirstRunCard(
       icon: Icons.search_off_rounded,
-      title: filtered ? '필터에 맞는 화장실이 없어요' : '이 범위에 화장실이 없어요',
+      // 핀은 있지만 모두 지금 닫힌 곳일 수 있다.
+      title: state.filteredToiletList.isNotEmpty
+          ? '지금 이용할 수 있는 화장실이 없어요'
+          : filtered
+          ? '필터에 맞는 화장실이 없어요'
+          : '이 범위에 화장실이 없어요',
       description: filtered
           ? '필터를 해제하거나 다른 지역을 찾아보세요.'
           : '검색 범위를 넓히거나 지도를 움직여 보세요.',
@@ -968,48 +962,52 @@ class _MapScreenState extends ConsumerState<MapScreen> {
       body: Stack(
         children: [
           // ── 네이버 지도 ──
-          NaverMap(
-            options: const NaverMapViewOptions(
-              initialCameraPosition: NCameraPosition(
-                target: NLatLng(
-                  AppConstants.defaultLat,
-                  AppConstants.defaultLng,
-                ),
-                zoom: 15,
-              ),
-            ),
-            // Avoid the assertion reproduced during Android cluster transitions.
-            clusterOptions: defaultTargetPlatform == TargetPlatform.android
-                ? const NaverMapClusteringOptions(
-                    animationDuration: Duration.zero,
-                  )
-                : const NaverMapClusteringOptions(),
-            onMapReady: (controller) async {
-              if (!mounted) return;
-              _mapController = controller;
-              setState(() {});
-              final personal = ref.read(myToiletsProvider).valueOrNull;
-              if (personal != null) unawaited(_updateMyToiletMarkers(personal));
-              // 지도가 준비되기 전에 받은 목록이 있으면 반영.
-              _updateMarkers(ref.read(mapProvider).filteredToiletList);
-              // 첫 onCameraIdle 이 컨트롤러 준비 전에 와서 무시되면, 위치 권한을
-              // 거부한 사용자는 지도를 움직이기 전까지 마커가 없다. 여기서 첫 로드를 보장한다.
-              if (_currentCameraPosition !=
-                  const NLatLng(
+          widget.mapBuilder(
+            NaverMap(
+              options: const NaverMapViewOptions(
+                initialCameraPosition: NCameraPosition(
+                  target: NLatLng(
                     AppConstants.defaultLat,
                     AppConstants.defaultLng,
-                  )) {
-                await _moveCamera(
-                  _currentCameraPosition.latitude,
-                  _currentCameraPosition.longitude,
-                );
-              }
-              if (!_mapReady && mounted) unawaited(_onCameraIdle());
-            },
-            onMapLongTapped: (_, position) =>
-                unawaited(_createMyToilet(position)),
-            onCameraChange: _onCameraChange,
-            onCameraIdle: _onCameraIdle,
+                  ),
+                  zoom: 15,
+                ),
+              ),
+              // Avoid the assertion reproduced during Android cluster transitions.
+              clusterOptions: defaultTargetPlatform == TargetPlatform.android
+                  ? const NaverMapClusteringOptions(
+                      animationDuration: Duration.zero,
+                    )
+                  : const NaverMapClusteringOptions(),
+              onMapReady: (controller) async {
+                if (!mounted) return;
+                _mapController = controller;
+                setState(() {});
+                final personal = ref.read(myToiletsProvider).valueOrNull;
+                if (personal != null) {
+                  unawaited(_updateMyToiletMarkers(personal));
+                }
+                // 지도가 준비되기 전에 받은 목록이 있으면 반영.
+                _updateMarkers(ref.read(mapProvider).filteredToiletList);
+                // 첫 onCameraIdle 이 컨트롤러 준비 전에 와서 무시되면, 위치 권한을
+                // 거부한 사용자는 지도를 움직이기 전까지 마커가 없다. 여기서 첫 로드를 보장한다.
+                if (_currentCameraPosition !=
+                    const NLatLng(
+                      AppConstants.defaultLat,
+                      AppConstants.defaultLng,
+                    )) {
+                  await _moveCamera(
+                    _currentCameraPosition.latitude,
+                    _currentCameraPosition.longitude,
+                  );
+                }
+                if (!_mapReady && mounted) unawaited(_onCameraIdle());
+              },
+              onMapLongTapped: (_, position) =>
+                  unawaited(_createMyToilet(position)),
+              onCameraChange: _onCameraChange,
+              onCameraIdle: _onCameraIdle,
+            ),
           ),
 
           // ── 필터 칩 바 ──
