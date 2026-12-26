@@ -39,8 +39,8 @@ class ImportRow {
   final bool cctv;
   final bool alarm;
 
-  /// 좌표가 이 주소가 아니라 이웃 건물의 것인지.
-  final bool approximate;
+  /// 좌표를 믿고 넣기 어려운 이유. 없으면 null.
+  final String? coordinateDoubt;
 
   const ImportRow({
     required this.source,
@@ -63,7 +63,7 @@ class ImportRow {
     this.disabled = false,
     this.cctv = false,
     this.alarm = false,
-    this.approximate = false,
+    this.coordinateDoubt,
   });
 
   String get address => road.isNotEmpty ? road : lot;

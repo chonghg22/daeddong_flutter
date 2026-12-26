@@ -126,6 +126,9 @@ Decision? _checkPlace(
   if (duplicate != null) {
     return Decision(row, Verdict.review, '사람이 찾은 겹침 의심', duplicate);
   }
+  if (namesPerson.contains(row.id)) {
+    return Decision(row, Verdict.review, '이름에 개인 이름이 들어 있음');
+  }
   if (row.managingGu != null && row.managingGu != row.gungu) {
     return Decision(
       row,
@@ -156,8 +159,8 @@ Decision _checkType(ImportRow row) {
   if (row.isPrivate == null) {
     return Decision(row, Verdict.review, '공공·민간 구분 없음');
   }
-  if (row.approximate) {
-    return Decision(row, Verdict.review, '좌표가 같은 길의 이웃 건물');
+  if (row.coordinateDoubt case final doubt?) {
+    return Decision(row, Verdict.review, doubt);
   }
   return Decision(row, Verdict.add);
 }

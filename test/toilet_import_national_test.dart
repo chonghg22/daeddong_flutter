@@ -6,6 +6,7 @@ import '../tool/toilet_import/src/csv.dart';
 import '../tool/toilet_import/src/filter.dart';
 import '../tool/toilet_import/src/hours.dart';
 import '../tool/toilet_import/src/national.dart';
+import '../tool/toilet_import/src/ownership.dart';
 import '../tool/toilet_import/src/points.dart';
 import '../tool/toilet_import/src/records.dart';
 import '../tool/toilet_import/src/sql.dart';
@@ -94,6 +95,35 @@ void main() {
     });
   });
 
+  test('출입구 좌표를 먼저 쓰고 상가 자료와 200m 넘게 다르면 표시한다', () {
+    Located at(double lat, Precision precision) =>
+        (lat: lat, lng: 127.0, precision: precision);
+    final building = at(37.300, Precision.road);
+    final near = at(37.301, Precision.road);
+    final far = at(37.303, Precision.road);
+    expect(chooseLocated(near, building), (located: near, conflict: false));
+    expect(chooseLocated(far, building), (located: far, conflict: true));
+    expect(chooseLocated(null, building).located, building);
+    expect(chooseLocated(far, null), (located: far, conflict: false));
+    expect(
+      chooseLocated(at(37.303, Precision.neighbor), building).located,
+      building,
+    );
+    final row = nationalRow(_api(), near, sourcesConflict: true);
+    expect(row.coordinateDoubt, '두 좌표 자료가 200m 넘게 다름');
+  });
+
+  test('주소의 동·리에서 떨어진 거리를 잰다', () {
+    final points = _points();
+    double? far(String road, String lot) =>
+        points.metersFromVillage(37.27, 127.0, road, lot);
+    expect(far('', '경기도 수원시 팔달구 매산로1가 99'), closeTo(1112, 5));
+    expect(far('경기도 수원시 팔달구 매산로 1 (매산로1가)', ''), closeTo(1112, 5));
+    expect(far('', '경기도 수원시 팔달구 매산로1가'), closeTo(1112, 5));
+    expect(far('', '경기도 수원시 팔달구 우만동 1'), isNull);
+    expect(far('경기도 수원시 팔달구 매산로 1', ''), isNull);
+  });
+
   test('운영시간을 앱 규칙에 맞게 바꾼다', () {
     final noon = DateTime(2026, 12, 26, 12);
     final cases = {
@@ -107,7 +137,17 @@ void main() {
       ('정시', '정시(09:00~18:00)'): '운영중 · 09:00 ~ 18:00',
       ('상시', '07:00~19:00'): '시간 미확인 · 상시 / 07:00~19:00',
       ('정시', '평일 09:00~18:00'): '시간 미확인 · 평일 09:00~18:00',
-      ('정시', '18시간'): '시간 미확인 · 18시간',
+      ('정시', '18시간'): '시간 미확인',
+      ('정시', '26시간'): '시간 미확인',
+      ('정시', '11시간30분'): '시간 미확인',
+      ('정시', '20:00'): '시간 미확인',
+      ('정시', '9:00-5:00'): '시간 미확인',
+      ('정시', '09:00~21:00(화~금), 토(09:00~18:)'): '시간 미확인',
+      ('정시', "'06:00~23:00)"): '운영중 · 06:00 ~ 23:00',
+      ('정시', '09;00~18;00'): '운영중 · 09:00 ~ 18:00',
+      ('정시', '평일)09:00~22:00 주말)09:00~18:00'):
+          '시간 미확인 · 평일)09:00~22:00 주말)09:00~18:00',
+      ('상시', ':~:'): '시간 미확인',
       ('불규칙', '09:00~18:00'): '시간 미확인 · 불규칙',
       ('정시', '-'): '시간 미확인',
       ('', ''): '시간 미확인',
@@ -152,6 +192,50 @@ void main() {
       expect(isNotOpen(_api()), isFalse);
     });
 
+    test('직원용은 넣지 않는다', () {
+      expect(isNotOpen(_api({'RSTRM_NM': '마트(4층 직원용)'})), isTrue);
+      expect(isNotOpen(_api({'RSTRM_NM': '마트(지하1층 직원)'})), isTrue);
+      expect(isNotOpen(_api({'RSTRM_NM': '한국교직원공제회관'})), isFalse);
+    });
+
+    test('공공으로 적힌 주유소와 상가 건물은 민간으로 옮긴다', () {
+      for (final name in [
+        '장안공원주유소', '거창에너지 권선제일', '파로스빌딩', '에이스프라자', //
+        '군서농협', '이마트 광교점', '한독병원', '에덴메디여성병원', '(주)어울림',
+      ]) {
+        expect(looksPrivate(name), isTrue, reason: name);
+      }
+      for (final name in [
+        '낙생대공원(가스공사 옆)', '서울에너지공사', '오일시장', '그린예식장 뒤', //
+        '대구은행역', '은행2동행정복지센터', '성서홈플러스공원', '국립나주병원',
+        '김해종합운동장 주차빌딩', '중앙지하도상가', '옥천스마트복합쉼터', '전일빌딩245 9층',
+        '팔마트레이닝센터 화장실', '배약국 앞',
+      ]) {
+        expect(looksPrivate(name), isFalse, reason: name);
+      }
+      final row = nationalRow(
+        _api({'RSTRM_NM': '파로스빌딩', 'RSTRM_PSN_SE_NM': '공공기관-지방공공기관'}),
+        located,
+      );
+      expect(row.source, '${nationalSource}_private');
+    });
+
+    test('민간 24시간은 주유소 등에서만 그대로 둔다', () {
+      Hours hours(String name, String owner) => nationalRow(
+        _api({
+          'RSTRM_NM': name,
+          'RSTRM_PSN_SE_NM': owner,
+          'OPN_HR': '상시',
+          'OPN_HR_DTL': '',
+        }),
+        located,
+      ).hours;
+      expect(hours('화생주유소', '민간'), allDayHours);
+      expect(hours('죽전휴게소', '민간'), allDayHours);
+      expect(hours('파로스빌딩', '민간').close, '24시간 (야간 확인 필요)');
+      expect(hours('화서공원', '공공기관-지방자치단체'), allDayHours);
+    });
+
     test('이웃 건물 좌표와 관리 지역이 다른 행은 확인으로 둔다', () {
       final boundaries = NationalBoundaries.fromGeoJson({
         'features': [
@@ -185,6 +269,24 @@ void main() {
           )),
         ).reason,
         '좌표가 같은 길의 이웃 건물',
+      );
+      expect(
+        one(
+          nationalRow(_api(), (
+            lat: 37.28,
+            lng: 126.99,
+            precision: Precision.lot,
+          )),
+        ).reason,
+        '지번으로만 찾은 좌표',
+      );
+      expect(
+        one(nationalRow(_api(), located, metersFromVillage: 1001)).reason,
+        '좌표가 주소의 동·리에서 1km 넘게 떨어짐',
+      );
+      expect(
+        one(nationalRow(_api(), located, metersFromVillage: 999)).verdict,
+        Verdict.add,
       );
       expect(
         one(nationalRow(_api(), located, managingRegion: '경기 용인시')).reason,

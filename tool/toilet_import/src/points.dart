@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'address.dart';
+import 'geo.dart';
 
 enum Precision {
   road('도로명주소 일치'),
@@ -14,11 +15,31 @@ enum Precision {
 
 typedef Located = ({double lat, double lng, Precision precision});
 
+/// 두 자료의 좌표가 이보다 다르면 어느 쪽도 믿지 않는다.
+const sourceToleranceMeters = 200.0;
+
+/// 출입구 자료를 먼저 쓰고, 상가 자료와 크게 다른지 함께 본다.
+({Located? located, bool conflict}) chooseLocated(
+  Located? entrance,
+  Located? building,
+) {
+  if (entrance?.precision != Precision.road) {
+    // 이웃 번호로 어림한 출입구보다 상가 자료의 일치가 낫다.
+    return (located: building ?? entrance, conflict: false);
+  }
+  final conflict =
+      building?.precision == Precision.road &&
+      distanceMeters(entrance!.lat, entrance.lng, building!.lat, building.lng) >
+          sourceToleranceMeters;
+  return (located: entrance, conflict: conflict);
+}
+
 /// 주소별 건물 좌표. 여러 점이 흩어진 주소는 쓰지 않는다.
 class AddressPoints {
   final _roads = <AddressKey, (double, double)>{};
   final _lots = <AddressKey, (double, double)>{};
   final _byRoad = <(String, String), List<AddressKey>>{};
+  final _byVillage = <(String?, String), List<(double, double)>>{};
 
   int get length => _roads.length + _lots.length;
 
@@ -28,8 +49,33 @@ class AddressPoints {
     _byRoad.putIfAbsent((key.region, key.name), () => []).add(key);
   }
 
-  void addLot(AddressKey key, double lat, double lng) =>
-      _lots.putIfAbsent(key, () => (lat, lng));
+  void addLot(AddressKey key, double lat, double lng) {
+    if (_lots.containsKey(key)) return;
+    _lots[key] = (lat, lng);
+    final village = key.name.replaceFirst(RegExp(r'산$'), '');
+    _byVillage.putIfAbsent((key.region, village), () => []).add((lat, lng));
+  }
+
+  /// 주소의 동·리에 있는 가장 가까운 건물까지의 거리.
+  ///
+  /// 동·리를 알 수 없거나 그곳에 아는 건물이 없으면 null.
+  double? metersFromVillage(
+    double lat,
+    double lng,
+    String road,
+    String lot, {
+    String? fallbackRegion,
+  }) {
+    final region = regionOf(road) ?? regionOf(lot) ?? fallbackRegion;
+    final village = villageOf(lot) ?? villageInRoad(road);
+    double? nearest;
+    for (final (y, x)
+        in _byVillage[(region, village ?? '')] ?? const <(double, double)>[]) {
+      final meters = distanceMeters(lat, lng, y, x);
+      if (nearest == null || meters < nearest) nearest = meters;
+    }
+    return nearest;
+  }
 
   /// 도로명, 지번, 같은 길의 가까운 번호 순으로 찾는다.
   ///

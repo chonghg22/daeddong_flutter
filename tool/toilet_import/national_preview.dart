@@ -30,7 +30,7 @@ Future<void> main(List<String> args) async {
     '--boundaries',
     '--out',
   ];
-  const optional = ['--planned', '--region'];
+  const optional = ['--entrances', '--planned', '--held', '--region'];
   final options = <String, String>{};
   var writeSql = false;
   for (var i = 0; i < args.length; i++) {
@@ -64,12 +64,21 @@ Future<void> main(List<String> args) async {
         }),
   ];
   final points = await AddressPoints.read(File(options['--points']!));
+  final entrances = switch (options['--entrances']) {
+    final path? => await AddressPoints.read(File(path)),
+    null => null,
+  };
 
   final linked = linkedNumbers(raw, existing);
   final managing = _managingRegions(raw);
   final hidden = {
     for (final e in existing)
       if (!e.visible) '${regionOf(e.address)}|${normalizeForLink(e.name)}',
+  };
+  final held = {
+    if (options['--held'] case final path?)
+      for (final r in parseCsv(File(path).readAsStringSync()))
+        '${regionOf(r['address']!)}|${normalizeForLink(r['name']!)}',
   };
   final rows = <ImportRow>[];
   final early = <Decision>[];
@@ -80,15 +89,31 @@ Future<void> main(List<String> args) async {
     final managed = managing['${r['OPN_ATMY_GRP_CD']}'];
     final region = regionOf(road) ?? regionOf(lot) ?? managed;
     if (options['--region'] case final only? when only != region) continue;
+    final (:located, :conflict) = chooseLocated(
+      entrances?.locate(road, lot, fallbackRegion: managed),
+      points.locate(road, lot, fallbackRegion: managed),
+    );
     final row = nationalRow(
       r,
-      points.locate(road, lot, fallbackRegion: managed),
+      located,
       managingRegion: managed,
+      sourcesConflict: conflict,
+      metersFromVillage: located == null
+          ? null
+          : points.metersFromVillage(
+              located.lat,
+              located.lng,
+              road,
+              lot,
+              fallbackRegion: managed,
+            ),
     );
     if (isNotOpen(r)) {
       early.add(Decision(row, Verdict.drop, '미개방'));
     } else if (hidden.contains('$region|${normalizeForLink(row.name)}')) {
       early.add(Decision(row, Verdict.review, '지도에 안 나오는 기존 행과 이름이 같음'));
+    } else if (held.contains('$region|${normalizeForLink(row.name)}')) {
+      early.add(Decision(row, Verdict.review, '서울·제주 자료에서 미룬 행과 이름이 같음'));
     } else {
       rows.add(row);
     }
@@ -160,7 +185,8 @@ $message
 dart run tool/toilet_import/national_preview.dart \\
   --national <전국.jsonl> --points <좌표.tsv> --existing <toilet.jsonl> \\
   --boundaries <시군구 GeoJSON> --out <결과 폴더> \\
-  [--planned <서울·제주 add.csv>] [--region '경기 수원시'] [--write-sql]
+  [--entrances <출입구 좌표.tsv>] \\
+  [--planned <서울·제주 add.csv>] [--held <서울·제주 review.csv>] [--region '경기 수원시'] [--write-sql]
 ''');
   exit(64);
 }

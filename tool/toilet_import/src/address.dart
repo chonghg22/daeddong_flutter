@@ -90,3 +90,16 @@ AddressKey? lotKeyOf(String address, String? region) {
     sub: int.parse(m[4] ?? '0'),
   );
 }
+
+final _village = RegExp(
+  r'(?<=\s)([가-힣]+[0-9]*(?:동|가|리))(?=\s*(?:산\s*)?\d|\s|$)',
+);
+
+/// 지번 주소의 동·리 이름. 번지가 없어도 찾는다.
+String? villageOf(String lot) =>
+    _lot.firstMatch(_clean(lot))?[1] ??
+    _village.allMatches(_clean(lot)).lastOrNull?[1];
+
+/// '정자로 12 (정자동, 상가)' 처럼 도로명주소 괄호 안에 적힌 동·리.
+String? villageInRoad(String road) =>
+    RegExp(r'\(([가-힣]+[0-9]*(?:동|가|리))(?=[,)\s])').firstMatch(road)?[1];
