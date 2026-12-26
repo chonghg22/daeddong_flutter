@@ -19,6 +19,7 @@ import 'package:daeddong/data/models/toilet_model.dart';
 import 'package:daeddong/features/favorites/providers/favorites_provider.dart';
 import 'package:daeddong/features/map/presentation/first_run_card.dart';
 import 'package:daeddong/features/map/presentation/marker_diff.dart';
+import 'package:daeddong/features/map/presentation/nearby_return_card.dart';
 import 'package:daeddong/features/map/providers/map_provider.dart';
 import 'package:daeddong/features/map/presentation/public_map_load_gate.dart';
 import 'package:daeddong/features/map/presentation/unknown_hours_cards.dart';
@@ -27,6 +28,7 @@ import 'package:daeddong/features/my_toilets/my_toilet_detail.dart';
 import 'package:daeddong/features/my_toilets/my_toilet_editor.dart';
 import 'package:daeddong/features/my_toilets/my_toilet_map.dart';
 import 'package:daeddong/features/my_toilets/my_toilets_store.dart';
+import 'package:daeddong/features/recent/recent_toilets.dart';
 
 // 필터 칩 바 높이 (포지셔닝 계산에 사용)
 const double _kFilterBarHeight = 52.0;
@@ -52,6 +54,9 @@ class _MapScreenState extends ConsumerState<MapScreen> {
   bool _locationUnavailable = false;
   PermissionStatus? _locationPermission;
   NLatLng? _nearbyOrigin;
+
+  /// 두 번째 실행부터 가까운 화장실 카드를 띄울 현재 위치. null 이면 카드가 없다.
+  NLatLng? _returnOrigin;
   late final AppLifecycleListener _lifecycleListener;
 
   NLatLng _currentCameraPosition = const NLatLng(
@@ -262,6 +267,10 @@ class _MapScreenState extends ConsumerState<MapScreen> {
           _nearbyOrigin = NLatLng(position.latitude, position.longitude);
           _firstRunStage = _FirstRunStage.nearby;
         });
+      } else if (mounted && !showNearby && _publicLoads.ticket != null) {
+        setState(
+          () => _returnOrigin = NLatLng(position.latitude, position.longitude),
+        );
       }
     } catch (_) {
       _onLocationUnavailable(showNearby);
@@ -313,6 +322,9 @@ class _MapScreenState extends ConsumerState<MapScreen> {
   // ──────────────────────── 카메라 이벤트 ───────────────────────────
 
   void _onCameraChange(NCameraUpdateReason reason, bool isAnimated) {
+    if (reason == NCameraUpdateReason.gesture && _returnOrigin != null) {
+      setState(() => _returnOrigin = null);
+    }
     if (reason == NCameraUpdateReason.gesture &&
         (_firstRunStage == _FirstRunStage.nearby ||
             _firstRunStage == _FirstRunStage.locating)) {
@@ -527,6 +539,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
   // ─────────────────────── 바텀시트 / 다이얼로그 ────────────────────
 
   void _showToiletBottomSheet(ToiletModel toilet) {
+    unawaited(ref.read(recentToiletsProvider.notifier).add(toilet));
     ref.read(mapProvider.notifier).selectToilet(toilet);
     showModalBottomSheet(
       context: context,
@@ -550,6 +563,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
   }
 
   void _showNavigationDialog(ToiletModel toilet) {
+    unawaited(ref.read(recentToiletsProvider.notifier).add(toilet));
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -896,6 +910,22 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     }
   }
 
+  Widget _buildReturnCard(MapState state, NLatLng origin) {
+    return NearbyReturnCard(
+      key: ValueKey(origin),
+      origin: (latitude: origin.latitude, longitude: origin.longitude),
+      state: state,
+      radius: _getDistanceByZoom(_currentZoom),
+      onDirections: _showNavigationDialog,
+      onInfo: _showToiletBottomSheet,
+      onRetry: () => _loadToilets(_currentCameraPosition, _currentZoom),
+      onClearFilter: () =>
+          ref.read(mapProvider.notifier).applyFilter(const FilterState()),
+      onWiden: _currentZoom >= 13 ? _zoomOutForFirstRun : null,
+      onClose: () => setState(() => _returnOrigin = null),
+    );
+  }
+
   Widget _buildFirstRunEmpty(MapState state, FirstRunSource source) {
     _reportFirstRunResultOnFrame(source, FirstRunOutcome.empty);
     if (state.unknownHoursOffer > 0) return _buildNoOpenToiletCard(state);
@@ -963,6 +993,9 @@ class _MapScreenState extends ConsumerState<MapScreen> {
 
     const double bannerHeight = 50.0;
     final showFirstRun = _firstRunStage != _FirstRunStage.hidden;
+    final returnOrigin = showFirstRun || mapState.unknownHoursOffer > 0
+        ? null
+        : _returnOrigin;
 
     return Scaffold(
       body: Stack(
@@ -1048,7 +1081,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
             ),
 
           // ── API 에러 카드 ──
-          if (mapState.error != null && !showFirstRun)
+          if (mapState.error != null && !showFirstRun && returnOrigin == null)
             Positioned(
               bottom: bannerHeight + 76,
               left: 16,
@@ -1099,6 +1132,14 @@ class _MapScreenState extends ConsumerState<MapScreen> {
               left: 16,
               right: 16,
               child: _buildFirstRunCard(mapState),
+            ),
+
+          if (returnOrigin != null)
+            Positioned(
+              bottom: bannerHeight + 78,
+              left: 16,
+              right: 16,
+              child: _buildReturnCard(mapState, returnOrigin),
             ),
 
           if (_mapController != null)

@@ -6,6 +6,7 @@ import 'package:daeddong/core/widgets/admob_banner_widget.dart';
 import 'package:daeddong/data/models/toilet_model.dart';
 import 'package:daeddong/features/favorites/providers/favorites_provider.dart';
 import 'package:daeddong/features/my_toilets/my_toilets_list.dart';
+import 'package:daeddong/features/recent/recent_toilets.dart';
 
 class FavoritesScreen extends ConsumerWidget {
   const FavoritesScreen({super.key});
@@ -13,6 +14,7 @@ class FavoritesScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final favorites = ref.watch(favoritesProvider);
+    final hasRecent = ref.watch(recentToiletsProvider).isNotEmpty;
 
     return DefaultTabController(
       length: 2,
@@ -45,13 +47,16 @@ class FavoritesScreen extends ConsumerWidget {
             bottomNavigationBar: const AdmobBannerWidget(),
             body: TabBarView(
               children: [
-                favorites.isEmpty
+                favorites.isEmpty && !hasRecent
                     ? _buildEmptyState()
                     : ListView.separated(
-                        itemCount: favorites.length,
+                        itemCount: favorites.length + 1,
                         separatorBuilder: (context, index) =>
                             Divider(height: 1, color: Colors.grey.shade200),
                         itemBuilder: (context, index) {
+                          if (index == favorites.length) {
+                            return const RecentToiletsSection();
+                          }
                           final toilet = favorites[index];
                           return _FavoriteItem(
                             toilet: toilet,
