@@ -447,6 +447,14 @@ void main() {
       expect(result.map((d) => d.verdict), everyElement(Verdict.review));
     });
 
+    test('기존 앱 행과 같은 곳으로 보이는 번호는 확인으로 둔다', () {
+      for (final id in [
+        '290059', '290012', '290073', '290136', '290771', '290869', //
+      ]) {
+        expect(_one(_row('이름 $id', id: id)).verdict, Verdict.review);
+      }
+    });
+
     test('공공·민간 구분이 없으면 확인으로 둔다', () {
       expect(_one(_row('상도빌딩', isPrivate: null)).verdict, Verdict.review);
     });
