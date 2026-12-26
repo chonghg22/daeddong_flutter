@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show appBuildName, appBuildNumber;
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -31,6 +32,7 @@ enum FirstRunOutcome {
 ///
 /// 보내는 값은 이벤트 이름과 아래의 짧은 구간·종류 문자열뿐이다.
 /// 위치 좌표, 기기 ID, 광고 ID, 화장실 ID·이름은 보내지 않는다.
+/// 모든 이벤트의 data 에는 앱 버전([versionData])이 함께 들어간다.
 /// `.env` 에 `UMAMI_HOST`·`UMAMI_WEBSITE_ID` 가 없으면 아무것도 보내지 않는다.
 ///
 /// | 이벤트 | data |
@@ -100,6 +102,7 @@ class Analytics {
         config: config,
         sessionId: sessionId,
         userAgent: _userAgent(),
+        commonData: versionData(appBuildName, appBuildNumber),
       );
       instance = analytics;
       await analytics.recordLaunch();
@@ -115,6 +118,15 @@ class Analytics {
       return '';
     }
   }
+
+  /// 이벤트에 붙일 앱 버전. 값이 없으면 그 키만 빼고 이벤트는 그대로 보낸다.
+  ///
+  /// Umami 는 숫자를 `12.0000` 으로 저장하므로 버전 코드도 문자열로 보낸다.
+  @visibleForTesting
+  static Map<String, Object> versionData(String? name, String? code) => {
+    if (name != null && name.isNotEmpty) 'app_version': name,
+    if (code != null && code.isNotEmpty) 'app_build': code,
+  };
 
   /// Umami 가 OS 를 구분할 정도만. 기기 모델·OS 버전은 넣지 않는다.
   static String _userAgent() {

@@ -98,6 +98,34 @@ void main() {
     expect(payload.containsKey('data'), isFalse);
   });
 
+  test('common data goes into every event, with or without session', () async {
+    final client = UmamiClient(
+      config: config,
+      sessionId: 'install-abc',
+      userAgent: 'ua',
+      commonData: const {'app_version': '1.0.0', 'app_build': '13'},
+      sender: (url, body, headers) async {
+        calls.add(
+          _Call(url, jsonDecode(body) as Map<String, dynamic>, headers),
+        );
+        return true;
+      },
+    );
+    client.track('marker_tap');
+    client.track('directions', {'app': 'naver'});
+    client.trackWithoutSession('my_toilet_add');
+    await client.flush();
+
+    const version = {'app_version': '1.0.0', 'app_build': '13'};
+    final payloads = calls.map((c) => c.body['payload'] as Map).toList();
+    expect(payloads.map((p) => p['data']), [
+      version,
+      {'app': 'naver', ...version},
+      version,
+    ]);
+    expect(payloads.last.containsKey('id'), isFalse);
+  });
+
   test('track never throws when sender fails', () async {
     final client = UmamiClient(
       config: config,
