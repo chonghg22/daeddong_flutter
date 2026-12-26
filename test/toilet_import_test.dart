@@ -162,6 +162,82 @@ void main() {
     });
   });
 
+  group('쉬는 날이나 밤에 닫을 법한 곳은 단정하지 않는다', () {
+    final sunday = DateTime(2026, 12, 27, 14);
+    final night = DateTime(2026, 12, 27, 3);
+    String shown(
+      Hours h,
+      String name, {
+      String facility = '공공시설',
+      bool isPrivate = false,
+      DateTime? at,
+    }) {
+      final r = withoutGuessing(
+        h,
+        name: name,
+        facility: facility,
+        isPrivate: isPrivate,
+      );
+      return OpeningHours.parse(r.open, r.close).summaryAt(at ?? sunday);
+    }
+
+    const office = (open: '09:00', close: '18:00');
+
+    test('업무기관은 일요일에 운영중으로 나오지 않는다', () {
+      for (final name in [
+        '상도1동 주민센터',
+        '구로구청',
+        '제주보건소',
+        '평창파출소 1층',
+        '신길종합사회복지관',
+        '가산도서관',
+      ]) {
+        expect(
+          shown(office, name),
+          '시간 미확인 · 09:00~18:00 (요일 확인 필요)',
+          reason: name,
+        );
+      }
+      expect(
+        shown((open: '09:00', close: '21:00'), '가산도서관'),
+        startsWith('시간 미확인'),
+      );
+    });
+
+    test('이름이 기관이 아니어도 낮 시간만 적힌 건물은 미확인', () {
+      expect(shown(office, '청강빌딩', facility: '업무시설'), startsWith('시간 미확인'));
+      expect(
+        shown(office, '목동주유소', facility: '주유소 및 충전소'),
+        startsWith('시간 미확인'),
+      );
+    });
+
+    test('공원과 역, 이름만 비슷한 곳은 그대로 둔다', () {
+      expect(shown(office, '도화공원', facility: '공원 및 하천변'), startsWith('운영중'));
+      const long = (open: '05:00', close: '24:00');
+      expect(shown(long, '강동구청역', facility: '지하철'), startsWith('운영중'));
+      expect(shown(long, '은행나무 상가', facility: '근생시설'), startsWith('운영중'));
+    });
+
+    test('24시간은 민간 업무시설과 주민센터 등만 미확인', () {
+      const unsure = '시간 미확인 · 24시간 (야간 확인 필요)';
+      expect(
+        shown(allDayHours, '노래방', facility: '업무시설', isPrivate: true, at: night),
+        unsure,
+      );
+      expect(shown(allDayHours, '서교동 주민센터', at: night), unsure);
+      expect(shown(allDayHours, '마포경찰서', at: night), '운영중 · 24시간');
+      expect(
+        shown(allDayHours, 'SK주유소', facility: '주유소 및 충전소', isPrivate: true),
+        '운영중 · 24시간',
+      );
+      expect(
+        shown(allDayHours, '숲속도서관 앞 화장실', facility: '공원 및 하천변'),
+        '운영중 · 24시간',
+      );
+    });
+  });
+
   group('행 변환', () {
     test('주소의 구를 쓰고 전화번호와 담당자는 담지 않는다', () {
       final row = seoulRow(_seoulCsv());
@@ -181,6 +257,38 @@ void main() {
       final park = seoulRow(_seoulCsv({'유형': '공공개방|', '소재지': '공원 및 하천변|'}));
       expect((park.toiletType, park.isPrivate), ('공중화장실', false));
       expect(seoulRow(_seoulCsv({'유형': ''})).isPrivate, isNull);
+    });
+
+    test('민간 개방은 external_source 가 다르다', () {
+      expect(seoulRow(_seoulCsv()).source, '${seoulSource}_private');
+      expect(seoulRow(_seoulCsv({'유형': '공공개방|'})).source, seoulSource);
+    });
+
+    test('제주에서 매일이라고 적은 시간만 확정한다', () {
+      ImportRow row(String hours) => jejuRow({
+        '데이터 코드': 'PT9999',
+        '구분 명': '개방화장실',
+        '화장실 명': '연동주민센터',
+        '도로명 주소': '제주특별자치도 제주시 신대로 1',
+        '지번 주소': '',
+        '위도 좌표': '33.48',
+        '경도 좌표': '126.49',
+        '개방 시간 정보': hours,
+        '화장실 소유 구분 명': '민간',
+        '비상 벨 설치 여부': 'N',
+        '화장실 입구 CCTV 설치 여부': 'N',
+        '기저귀 교환대 설치 여부': 'N',
+        '남성 대변기 수': '1',
+        '여성 대변기 수': '1',
+        '남성 장애인 대변기 수': '0',
+        '여성 장애인 대변기 수': '0',
+      });
+      expect(row('09:00~18:00').hours, (
+        open: null,
+        close: '09:00~18:00 (요일 확인 필요)',
+      ));
+      expect(row('(평일/주말)09:00~18:00').hours, (open: '09:00', close: '18:00'));
+      expect(row('상시').source, '${jejuSource}_private');
     });
   });
 
@@ -268,13 +376,84 @@ void main() {
       );
     });
 
+    test('건물 표시가 아닌 글자를 다른 화장실로 읽지 않는다', () {
+      expect(spotsOf('독산도서관'), isEmpty);
+      expect(spotsOf('숭인1동주민센터'), isEmpty);
+      expect(spotsOf('JEI PLATZ'), isEmpty);
+      expect(spotsOf('서관 지하1층'), {
+        '동': {'서관'},
+        '층': {'-1'},
+      });
+      expect(spotsOf('창신주민센터(2.3층)')['층'], {'2', '3'});
+      expect(spotsOf('마로니에공원(1층,B1층)')['층'], {'1', '-1'});
+      expect(spotsOf('CGV 대학로점 2F')['층'], {'2'});
+    });
+
+    test('층이 한쪽에만 있거나 일부 겹치면 넣지 않는다', () {
+      final pairs = {
+        '독산도서관': '독산도서관(1층)',
+        '숭인1동주민센터(1층)': '숭인1동 주민센터',
+        '창신3동주민센터(2.3층)': '창신3동 주민센터',
+        'CGV 대학로점': 'CGV 대학로점 2F',
+        '마로니에공원(1층,B1층)': '마로니에공원(지하1층)',
+        '강북경찰서 화장실(본관 1층)': '서울강북경찰서 본관 화장실',
+      };
+      pairs.forEach((added, existing) {
+        expect(
+          _one(_row(added), [_existing(existing)]).verdict,
+          isNot(Verdict.add),
+          reason: added,
+        );
+      });
+      expect(
+        _one(_row('상도빌딩 별관'), [_existing('상도빌딩 본관')]).verdict,
+        Verdict.add,
+      );
+    });
+
+    test('제N동과 N동, 근린공원과 공원은 같은 이름으로 본다', () {
+      expect(normalizeName('왕십리제2동주민센터'), normalizeName('왕십리2동 주민센터'));
+      expect(normalizeName('무학봉근린공원'), normalizeName('무학봉공원'));
+    });
+
+    test('지하가 붙은 주소와 조금 떨어진 같은 역은 확인으로 둔다', () {
+      const far = 37.5125; // 약 280m
+      expect(
+        _one(_row('대림역 화장실'), [
+          _existing('대림역 화장실(1)', address: '서울특별시 동작구 상도로 지하10', lat: far),
+        ]).reason,
+        contains('주소가 같고'),
+      );
+      expect(
+        _one(_row('역촌역'), [
+          _existing('6호선 역촌역', address: '서울특별시 동작구 다른로 3', lat: far),
+        ]).reason,
+        contains('같은 역'),
+      );
+      expect(
+        _one(_row('이수역(4호선)'), [
+          _existing('7호선 이수역', address: '서울특별시 동작구 다른로 3', lat: far),
+        ]).verdict,
+        Verdict.add,
+      );
+    });
+
+    test('의심 좌표와 같은 자리의 행도 미룬다', () {
+      final result = decide(
+        [_row('월드컵경기장역(1)', id: '293367'), _row('월드컵경기장역', id: '293368')],
+        [],
+        _boundaries,
+      );
+      expect(result.map((d) => d.verdict), everyElement(Verdict.review));
+    });
+
     test('공공·민간 구분이 없으면 확인으로 둔다', () {
       expect(_one(_row('상도빌딩', isPrivate: null)).verdict, Verdict.review);
     });
   });
 
   test('주소 비교 키', () {
-    expect(addressKeysOf('서울특별시 중구 을지로 지하 42'), {'중구|을지로지하 42-0'});
+    expect(addressKeysOf('서울특별시 중구 을지로 지하 42'), {'중구|을지로 42-0'});
     expect(addressKeysOf('제주특별자치도 제주시 구좌읍 송당리 산 12-3'), {'제주시|송당리산 12-3'});
     expect(addressKeysOf('서울특별시 동작구 상도로34길 5 2층'), {'동작구|상도로34길 5-0'});
     expect(addressKeysOf('주소 없음'), isEmpty);
@@ -317,6 +496,15 @@ void main() {
       expect(sql, contains("'00:00', '24:00'"));
       expect(sql, contains("'동작구', null, null, '개방화장실'"));
       expect("'Y', now(), true)".allMatches(sql).length, 2);
+    });
+
+    test('공공 되돌리기가 민간 행을 건드리지 않는다', () {
+      final private = seoulRow(_seoulCsv());
+      expect(buildRollbackSql(rows), isNot(contains('_private')));
+      expect(
+        buildRollbackSql([private]),
+        contains("where external_source in ('${seoulSource}_private');"),
+      );
     });
 
     test('그대로 돌리면 저장되지 않고 기존 행을 고치지 않는다', () {

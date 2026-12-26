@@ -57,6 +57,56 @@ Hours jejuHours(String raw) {
   return _definite(text) ?? _text(text);
 }
 
+/// 쉬는 날이 있을 법한 업무기관의 이름.
+final _office = RegExp(
+  r'주민\s*(자치\s*)?센터|행정\s*복지\s*센터|동사무소|[읍면]사무소|[구시군도]청(?![역가-힣])'
+  r'|보건(소|지소|진료소|분소)|파출소|지구대|치안센터|경찰서|소방서|119|안전센터'
+  r'|복지관|복지센터|세무서|우체국|등기소|법원|검찰|교육청|지원청|공단|공사(?!장)'
+  r'|의회|청사|사업소|도서관|은행(?!나무|어린이|동|공원)|농협|학교|회관|경로당'
+  r'|박물관|기념관|문화원|문화의\s*집|기술센터|체험관|병원|의원',
+);
+
+/// 밤에도 여는 곳이 많은 기관. 24시간 표시를 의심하지 않는다.
+final _nightOffice = RegExp(r'파출소|지구대|치안센터|경찰서|소방|119|안전센터|병원');
+
+/// 쉬는 요일을 적지 않은 원본의 시간을 그대로 믿을 수 있는 시설.
+const _dailyFacilities = {'공원 및 하천변', '공중화장실', '지하철', '교통시설'};
+
+/// 원본에 쉬는 요일이 비어 있으면 "매일 연다" 가 아니라 "안 적었다" 는 뜻이다.
+///
+/// 앱은 요일을 모르므로, 쉬는 날이나 밤에 닫을 법한 곳은 시간을 문구로만 넣어
+/// "시간 미확인" 으로 보이게 한다.
+Hours withoutGuessing(
+  Hours hours, {
+  required String name,
+  required String facility,
+  required bool isPrivate,
+}) {
+  final open = hours.open, close = hours.close;
+  if (open == null || close == null) return hours;
+  final office = _office.hasMatch(name);
+  if (hours == allDayHours) {
+    final closedAtNight =
+        (office &&
+            !_nightOffice.hasMatch(name) &&
+            // '숲속도서관 앞 화장실' 처럼 바깥에 있는 화장실이다.
+            !_dailyFacilities.contains(facility) &&
+            facility != '주유소 및 충전소') ||
+        (isPrivate && facility == '업무시설');
+    return closedAtNight ? _text('24시간 (야간 확인 필요)') : hours;
+  }
+  final officeHours =
+      open.compareTo('08:00') >= 0 &&
+      close.compareTo('16:00') >= 0 &&
+      close.compareTo('18:30') <= 0;
+  return office || (officeHours && !_dailyFacilities.contains(facility))
+      ? _text('$open~$close (요일 확인 필요)')
+      : hours;
+}
+
+/// 제주시 파일에서 '(평일/주말)' 처럼 매일 같은 시간이라고 적었는지.
+bool jejuStatesEveryDay(String raw) => raw.trim().startsWith('(평일/주말)');
+
 Hours? _definite(String text) {
   final m = _range.firstMatch(text);
   if (m == null) return null;

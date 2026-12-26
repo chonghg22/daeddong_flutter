@@ -12,7 +12,7 @@ import 'src/sql.dart';
 const _usage = '''
 dart run tool/toilet_import/preview.dart \\
   --seoul <서울 CSV> --jeju <제주 CSV> --existing <toilet.jsonl> \\
-  --boundaries <시군구 GeoJSON> --out <결과 폴더> [--write-sql] [--public-only]
+  --boundaries <시군구 GeoJSON> --out <결과 폴더> [--write-sql]
 ''';
 
 const _checkPoints = {
@@ -29,7 +29,7 @@ void main(List<String> args) {
   for (var i = 0; i < args.length; i++) {
     if (paths.contains(args[i]) && i + 1 < args.length) {
       options[args[i]] = args[++i];
-    } else if (args[i] == '--write-sql' || args[i] == '--public-only') {
+    } else if (args[i] == '--write-sql') {
       flags.add(args[i]);
     } else {
       _fail('알 수 없는 인자: ${args[i]}');
@@ -66,12 +66,14 @@ void main(List<String> args) {
   stdout.write(summary);
 
   if (flags.contains('--write-sql')) {
-    final load = flags.contains('--public-only')
-        ? added.where((r) => r.isPrivate == false).toList()
-        : added;
-    File('${out.path}/load.sql').writeAsStringSync(buildLoadSql(load));
-    File('${out.path}/rollback.sql').writeAsStringSync(buildRollbackSql(load));
-    stdout.writeln('\nSQL ${load.length}행을 파일로 썼습니다. 실행하지는 않았습니다.');
+    for (final (name, isPrivate) in [('public', false), ('private', true)]) {
+      final load = added.where((r) => r.isPrivate == isPrivate).toList();
+      File('${out.path}/load_$name.sql').writeAsStringSync(buildLoadSql(load));
+      File(
+        '${out.path}/rollback_$name.sql',
+      ).writeAsStringSync(buildRollbackSql(load));
+      stdout.writeln('\n$name SQL ${load.length}행을 파일로 썼습니다. 실행하지는 않았습니다.');
+    }
   }
 }
 

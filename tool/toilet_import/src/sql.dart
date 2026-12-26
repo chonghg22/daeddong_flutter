@@ -38,7 +38,7 @@ set local statement_timeout = '60s';
 do \$\$
 begin
   if exists (select 1 from $_table where external_source in ($sources)) then
-    raise exception '이미 넣은 자료가 있습니다. 먼저 rollback.sql 을 확인하세요.';
+    raise exception '이미 넣은 자료가 있습니다. 먼저 되돌리기 SQL 을 확인하세요.';
   end if;
 end
 \$\$;
@@ -65,6 +65,10 @@ end
 
 select external_source, gungu, count(*) from $_table
 where external_source in ($sources) group by 1, 2 order by 1, 2;
+
+-- 되돌릴 때 대조할 수 있게 이 목록을 저장해 둔다.
+select seq, external_source, external_id from $_table
+where external_source in ($sources) order by seq;
 
 rollback;
 ''');

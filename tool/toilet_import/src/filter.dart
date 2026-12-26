@@ -46,9 +46,14 @@ List<Decision> decide(
 
   visible.forEach(index);
 
+  final suspectSpots = {
+    for (final row in rows)
+      if (suspectCoordinates.containsKey(row.id)) (row.lat, row.lng),
+  };
+
   final decisions = <Decision>[];
   for (final row in rows) {
-    final invalid = _checkPlace(row, boundaries);
+    final invalid = _checkPlace(row, boundaries, suspectSpots);
     if (invalid != null) {
       decisions.add(invalid);
       continue;
@@ -95,7 +100,11 @@ List<Decision> decide(
   return decisions;
 }
 
-Decision? _checkPlace(ImportRow row, Map<String, Boundary> boundaries) {
+Decision? _checkPlace(
+  ImportRow row,
+  Map<String, Boundary> boundaries,
+  Set<(double?, double?)> suspectSpots,
+) {
   final lat = row.lat, lng = row.lng;
   if (lat == null || lng == null) {
     return Decision(row, Verdict.drop, '좌표 없음');
@@ -106,8 +115,17 @@ Decision? _checkPlace(ImportRow row, Map<String, Boundary> boundaries) {
   if (row.name.isEmpty || row.address.isEmpty) {
     return Decision(row, Verdict.review, '이름이나 주소 없음');
   }
-  final held = heldIds['${row.source} ${row.id}'];
-  if (held != null) return Decision(row, Verdict.review, '좌표 대조에서 어긋남', held);
+  final suspect = suspectCoordinates[row.id];
+  if (suspect != null) {
+    return Decision(row, Verdict.review, '좌표 대조에서 어긋남', suspect);
+  }
+  if (suspectSpots.contains((lat, lng))) {
+    return Decision(row, Verdict.review, '의심 좌표와 같은 좌표');
+  }
+  final duplicate = suspectDuplicates[row.id];
+  if (duplicate != null) {
+    return Decision(row, Verdict.review, '사람이 찾은 겹침 의심', duplicate);
+  }
   if (row.managingGu != null && row.managingGu != row.gungu) {
     return Decision(
       row,
@@ -141,13 +159,13 @@ Decision _checkType(ImportRow row) => row.isPrivate == null
 (Verdict, String) _compare(_Place a, _Place b) {
   final meters = distanceMeters(a.lat, a.lng, b.lat, b.lng);
   final sameName = a.nameKey == b.nameKey;
+  final sameBase = a.baseKey == b.baseKey;
   final sameAddress = a.addressKeys.any(b.addressKeys.contains);
+  final similar = a.isSimilarTo(b);
 
   // 한 건물의 다른 층·동·승강장은 서로 다른 화장실이다.
-  if (!sameName && a.spots.isNotEmpty && b.spots.isNotEmpty) {
-    if (a.baseKey == b.baseKey || sameAddress) {
-      if (!_setEquals(a.spots, b.spots)) return (Verdict.add, '');
-    }
+  if ((sameBase || similar || sameAddress) && _clearlyApart(a.spots, b.spots)) {
+    return (Verdict.add, '');
   }
 
   if (sameName && b.fromFile && !sameAddress && meters > 50) {
@@ -159,9 +177,8 @@ Decision _checkType(ImportRow row) => row.isPrivate == null
   if (sameName && sameAddress) {
     return (Verdict.review, '이름과 주소가 같은데 200m 넘게 떨어짐');
   }
-  final similar = a.isSimilarTo(b);
   // 한쪽에만 층이나 출구가 적혀 있으면 같은 곳인지 단정하지 않는다.
-  if (similar && !_setEquals(a.spots, b.spots) && meters <= _samePlaceMeters) {
+  if (similar && !_sameSpots(a.spots, b.spots) && meters <= _samePlaceMeters) {
     return (Verdict.review, '이름이 비슷하지만 층·출구 표시가 다름');
   }
   if (similar && sameAddress && meters <= _samePlaceMeters) {
@@ -175,7 +192,10 @@ Decision _checkType(ImportRow row) => row.isPrivate == null
   if (similar && meters <= _samePlaceMeters) {
     return (Verdict.review, '이름이 비슷하고 200m 안');
   }
-  if (sameName && meters <= _nearbyNameMeters && a.nameKey.length >= 4) {
+  if (a.station != null && a.station == b.station && meters <= 500) {
+    return (Verdict.review, '같은 역이고 500m 안');
+  }
+  if (sameBase && meters <= _nearbyNameMeters && a.baseKey.length >= 3) {
     return (Verdict.review, '이름이 같고 1km 안');
   }
   return (Verdict.add, '');
@@ -189,7 +209,10 @@ class _Place {
   final bool fromFile;
   final String nameKey;
   final String baseKey;
-  final Set<String> spots;
+  final Map<String, Set<String>> spots;
+
+  /// 역 이름. '7호선 이수역(1번)' 이면 '이수역'.
+  final String? station;
   final Set<String> addressKeys;
 
   _Place(
@@ -201,8 +224,9 @@ class _Place {
     String extraAddress = '',
     this.fromFile = false,
   }) : nameKey = normalizeName(name),
-       baseKey = normalizeName(name.replaceAll(_spot, '')),
-       spots = {for (final m in _spot.allMatches(name)) m[0]!},
+       baseKey = normalizeName(_withoutSpots(name)),
+       spots = spotsOf(name),
+       station = _station.firstMatch(name.replaceAll(_line, ' '))?[1],
        addressKeys = {
          ...addressKeysOf(address),
          ...addressKeysOf(extraAddress),
@@ -216,18 +240,84 @@ class _Place {
   }
 }
 
+final _line = RegExp(r'\d+\s*호선');
+final _station = RegExp(r'([가-힣0-9]{2,}역)(?![가-힣])');
+
 /// 층, 동, 호선, 승강장, 번호처럼 같은 건물 안의 다른 곳을 가리키는 말.
-final _spot = RegExp(
-  r'지하\s*\d+층|[Bb]\d+층?|\d+층|\d+동|\d+호|\d+번|\d+호선|\(\d+\)|[A-Z](?=\s|$|\))'
-  r'|내선|외선|상선|하선|대합실|승강장|본관|별관|신관|동관|서관|남측|북측|동측|서측|\d+$',
+///
+/// 종류를 나눠야 '본관' 과 '1층' 을 서로 다른 곳으로 잘못 읽지 않는다.
+/// 앞에 한글이 붙은 '숭인1동', '도서관' 은 건물 이름이 아니다.
+final _floor = RegExp(
+  r'(지하|지상|[Bb])?\s*(\d+(?:\s*[.,~]\s*(?:지하|[Bb])?\d+)*)\s*(?:층|[Ff](?![A-Za-z]))'
+  r'|[Bb](\d+)(?!\d)',
 );
+final _spotKinds = <String, RegExp>{
+  '동': RegExp(
+    r'(?<![가-힣0-9])(\d{1,4}|[A-Za-z])동(?![가-힣])|본관|별관|신관|동관|(?<!도)서관',
+  ),
+  '구역': RegExp(r'(?<![A-Za-z])[A-Z](?![A-Za-z0-9동])'),
+  '번호': RegExp(r'\((\d+)\)|(\d+)\s*(?:호선|번|호(?![가-힣]))|(?<=[가-힣\s])\d+$'),
+  '방향': RegExp(r'내선|외선|상선|하선|남측|북측|동측|서측'),
+  '자리': RegExp(r'대합실|승강장'),
+};
+
+Map<String, Set<String>> spotsOf(String name) {
+  final result = <String, Set<String>>{};
+  for (final m in _floor.allMatches(name)) {
+    final floors = result.putIfAbsent('층', () => {});
+    if (m[3] != null) {
+      floors.add('-${m[3]}');
+      continue;
+    }
+    var below = m[1] != null && m[1] != '지상';
+    for (final part in RegExp(r'(지하|[Bb])?(\d+)').allMatches(m[2]!)) {
+      below = below || part[1] != null;
+      floors.add('${below ? '-' : ''}${part[2]}');
+    }
+  }
+  final rest = name.replaceAll(_floor, ' ').trim();
+  _spotKinds.forEach((kind, pattern) {
+    for (final m in pattern.allMatches(rest)) {
+      final digits = RegExp(r'\d+').firstMatch(m[0]!)?[0];
+      result.putIfAbsent(kind, () => {}).add(digits ?? m[0]!.toUpperCase());
+    }
+  });
+  return result;
+}
+
+String _withoutSpots(String name) {
+  var text = name.replaceAll(_floor, ' ').trim();
+  for (final pattern in _spotKinds.values) {
+    text = text.replaceAll(pattern, ' ').trim();
+  }
+  return text;
+}
+
+/// 같은 종류의 표시가 양쪽에 있고 하나도 겹치지 않을 때만 다른 곳이다.
+bool _clearlyApart(Map<String, Set<String>> a, Map<String, Set<String>> b) =>
+    a.entries.any((e) {
+      final other = b[e.key];
+      return other != null && e.value.intersection(other).isEmpty;
+    });
+
+bool _sameSpots(Map<String, Set<String>> a, Map<String, Set<String>> b) =>
+    a.length == b.length &&
+    a.entries.every((e) {
+      final other = b[e.key];
+      return other != null &&
+          other.length == e.value.length &&
+          other.containsAll(e.value);
+    });
 
 String normalizeName(String name) => name
     .toLowerCase()
     .replaceAll(RegExp(r'공중\s*화장실|개방\s*화장실|화장실'), '')
-    .replaceAll(RegExp(r'[^0-9a-z가-힣]'), '');
+    .replaceAll(RegExp(r'[^0-9a-z가-힣]'), '')
+    // '왕십리제2동' 과 '왕십리2동', '무학봉근린공원' 과 '무학봉공원' 은 같은 이름이다.
+    .replaceAllMapped(RegExp(r'제(\d+동)'), (m) => m[1]!)
+    .replaceAll('근린공원', '공원');
 
-final _road = RegExp(r'([가-힣0-9]+(?:로|길))\s*(지하)?\s*(\d+)(?:-(\d+))?(?!\d)');
+final _road = RegExp(r'([가-힣0-9]+(?:로|길))\s*(?:지하)?\s*(\d+)(?:-(\d+))?(?!\d)');
 final _lot = RegExp(
   r'([가-힣]+[0-9]*(?:동|가|리))\s+(산)?\s*(\d+)(?:-(\d+))?(?!\d)(?!\s*[층동호가])',
 );
@@ -241,7 +331,8 @@ Set<String> addressKeysOf(String address) {
   final keys = <String>{};
   final road = _road.firstMatch(text);
   if (road != null) {
-    keys.add('$area|${road[1]}${road[2] ?? ''} ${road[3]}-${road[4] ?? 0}');
+    // '지하' 는 자료마다 있기도 없기도 해서 비교하지 않는다.
+    keys.add('$area|${road[1]} ${road[2]}-${road[3] ?? 0}');
   }
   final lot = _lot.firstMatch(text);
   if (lot != null) {
@@ -252,6 +343,3 @@ Set<String> addressKeysOf(String address) {
 
 (int, int) _cell(double lat, double lng) =>
     ((lat * 100).floor(), (lng * 80).floor());
-
-bool _setEquals(Set<String> a, Set<String> b) =>
-    a.length == b.length && a.containsAll(b);
