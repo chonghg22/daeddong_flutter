@@ -1,6 +1,9 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math';
 
+import 'package:flutter/services.dart' show appBuildName, appBuildNumber;
+import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -205,6 +208,53 @@ void main() {
         }),
         isEmpty,
       );
+    }
+  });
+
+  test('unknown version parts are left out', () {
+    expect(Analytics.versionData('1.0.0', '13'), {
+      'app_version': '1.0.0',
+      'app_build': '13',
+    });
+    expect(Analytics.versionData(null, '13'), {'app_build': '13'});
+    expect(Analytics.versionData('', null), isEmpty);
+  });
+
+  test('init sends the build version with every event', () async {
+    // dart:io 요청을 로컬 서버로 받아 실제 전송 본문을 확인한다.
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final bodies = <Map<String, dynamic>>[];
+    server.listen((request) async {
+      final body = await utf8.decodeStream(request);
+      bodies.add(
+        (jsonDecode(body) as Map<String, dynamic>)['payload']
+            as Map<String, dynamic>,
+      );
+      await request.response.close();
+    });
+    final previous = Analytics.instance;
+    dotenv.testLoad(
+      fileInput:
+          'UMAMI_HOST=http://127.0.0.1:${server.port}\nUMAMI_WEBSITE_ID=w',
+    );
+    addTearDown(() async {
+      Analytics.instance = previous;
+      dotenv.clean();
+      await server.close(force: true);
+    });
+
+    await Analytics.init();
+    for (var i = 0; i < 100 && bodies.length < 2; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+
+    expect(bodies.map((e) => e['name']), ['app_first_open', 'app_open']);
+    final version = Analytics.versionData(appBuildName, appBuildNumber);
+    expect(version.keys, ['app_version', 'app_build']);
+    for (final body in bodies) {
+      for (final entry in version.entries) {
+        expect(body['data'], containsPair(entry.key, entry.value));
+      }
     }
   });
 
