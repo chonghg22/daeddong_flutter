@@ -191,6 +191,8 @@ class _MapScreenState extends ConsumerState<MapScreen> {
   NCameraPosition get _cameraToKeep {
     final controller = _mapController;
     if (controller != null && _autoMoves == 0) {
+      // 떠날 때는 네이티브에 물어볼 시간이 없어 플러그인이 받아 둔 값을 쓴다.
+      // ignore: experimental_member_use
       return controller.nowCameraPosition;
     }
     return _currentCameraPosition == _initialCamera.target

@@ -100,7 +100,7 @@ class MapHarness {
   /// 새로 만들어진 지도가 준비된다. 카메라는 화면이 정한 처음 위치에 있다.
   Future<void> mapReady() async {
     controller
-      ..camera = map.options.initialCameraPosition!
+      ..camera = map.options.initialCameraPosition
       ..markers.clear();
     map.onMapReady!(controller);
     await settle();
