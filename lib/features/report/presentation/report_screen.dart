@@ -58,7 +58,8 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
             duration: Duration(seconds: 2),
           ),
         );
-        Navigator.pop(context);
+        // 이미 뒤로 나가는 중이면 pop 이 아래 상세 화면까지 닫는다.
+        if (ModalRoute.of(context)?.isCurrent ?? false) Navigator.pop(context);
       }
     });
 

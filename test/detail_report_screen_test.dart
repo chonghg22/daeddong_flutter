@@ -185,6 +185,45 @@ void main() {
     expect(find.text('제출'), findsOneWidget);
   });
 
+  group('제보 성공 뒤 화면 닫기', () {
+    // 첫 화면 → 상세 자리 → 제보 순서로 쌓고 제출한다.
+    Future<void> submitOnStack(WidgetTester tester) async {
+      await pumpScreen(tester, const Text('첫 화면'));
+      final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+      for (final screen in [const Scaffold(body: Text('상세 자리')), report]) {
+        unawaited(
+          navigator.push(MaterialPageRoute<void>(builder: (_) => screen)),
+        );
+        await tester.pumpAndSettle();
+      }
+      await tester.tap(find.text('기타'));
+      await tester.pump();
+      await tester.tap(find.text('제출'));
+      await tester.pump();
+    }
+
+    testWidgets('제보 화면만 닫는다', (tester) async {
+      await submitOnStack(tester);
+      repository.reports.single.complete();
+      await tester.pumpAndSettle();
+      expect(find.byType(ReportScreen), findsNothing);
+      expect(find.text('상세 자리'), findsOneWidget);
+    });
+
+    testWidgets('뒤로 나가는 중에 성공해도 상세는 남는다', (tester) async {
+      await submitOnStack(tester);
+      await tester.pageBack();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.byType(ReportScreen), findsOneWidget);
+      repository.reports.single.complete();
+      await tester.pumpAndSettle();
+      expect(find.byType(ReportScreen), findsNothing);
+      expect(find.text('상세 자리'), findsOneWidget);
+      expect(find.text('제보가 접수됐어요. 감사합니다!'), findsOneWidget);
+    });
+  });
+
   test('제출 중에 다시 제출해도 요청은 한 번이고, 나간 뒤 응답도 안전하다', () async {
     final notifier = ReportNotifier(repository);
     Future<void> submit() => notifier.submitReport(
