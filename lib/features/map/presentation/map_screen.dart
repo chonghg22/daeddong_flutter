@@ -204,7 +204,8 @@ class _MapScreenState extends ConsumerState<MapScreen> {
         permission == LocationPermission.always;
   }
 
-  /// [openSettings] 면 대략적인 위치를 쓸 수 있어도, 더 물을 수 없을 때 설정을 연다.
+  /// [openSettings] 면 대략적인 위치만 허용한 상태에서 설정을 연다. 정확한 위치를 더
+  /// 물을 수 없게 돼도 영구 거부로 알려 주지 않아, 다시 요청하면 아무 창도 안 뜬다.
   Future<void> _requestLocation({bool openSettings = false}) async {
     if (_requestingLocation) return;
     if (_firstRunStage == _FirstRunStage.intro) {
@@ -214,9 +215,9 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     try {
       var status = await Permission.location.status;
       if (!mounted) return;
-      if (status.isPermanentlyDenied &&
-          (openSettings || !await _hasOnlyApproximate(status))) {
-        if (!mounted) return;
+      final wasApproximate = await _hasOnlyApproximate(status);
+      if (!mounted) return;
+      if (wasApproximate ? openSettings : status.isPermanentlyDenied) {
         setState(() => _locationPermission = status);
         _waitingForSettings = true;
         if (!await openAppSettings()) _waitingForSettings = false;
@@ -882,7 +883,8 @@ class _MapScreenState extends ConsumerState<MapScreen> {
   }
 
   Widget _buildFirstRunCard(MapState state) {
-    final locationAction = _locationPermission?.isPermanentlyDenied == true
+    final locationAction =
+        _approximateOnly || _locationPermission?.isPermanentlyDenied == true
         ? '위치 설정 열기'
         : '내 위치로 찾기';
     final requestLocation = _requestingLocation

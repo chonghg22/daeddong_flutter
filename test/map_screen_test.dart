@@ -116,7 +116,7 @@ void main() {
 
     testWidgets('대략적인 위치에서 카드의 "위치 설정 열기"는 설정을 연다', (tester) async {
       final harness = MapHarness(tester)
-        ..permissionAfterRequest = PermissionStatus.permanentlyDenied
+        ..permissionAfterRequest = PermissionStatus.denied
         ..geolocatorAfterRequest = LocationPermission.whileInUse;
       harness.repository.toilets = [_toilet];
       await harness.pump();
