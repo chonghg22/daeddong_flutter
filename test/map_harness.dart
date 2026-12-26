@@ -97,6 +97,15 @@ class MapHarness {
     );
   }
 
+  /// 새로 만들어진 지도가 준비된다. 카메라는 화면이 정한 처음 위치에 있다.
+  Future<void> mapReady() async {
+    controller
+      ..camera = map.options.initialCameraPosition
+      ..markers.clear();
+    map.onMapReady!(controller);
+    await settle();
+  }
+
   /// 앱을 잠깐 떠났다가 돌아온다.
   Future<void> leaveAndReturn() async {
     tester.binding
@@ -106,12 +115,14 @@ class MapHarness {
   }
 
   /// 홈이나 다른 앱에 [away] 동안 갔다가 돌아온다.
-  Future<void> goAway(Duration away) async {
+  /// [running] 은 그동안 앱의 타이머가 실제로 흐른 시간이다.
+  Future<void> goAway(Duration away, {Duration running = Duration.zero}) async {
     tester.binding
       ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
       ..handleAppLifecycleStateChanged(AppLifecycleState.hidden)
       ..handleAppLifecycleStateChanged(AppLifecycleState.paused);
     now = now.add(away);
+    await tester.pump(running);
     tester.binding
       ..handleAppLifecycleStateChanged(AppLifecycleState.hidden)
       ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
@@ -228,6 +239,9 @@ class FakeMapController implements NaverMapController {
 
   @override
   Future<NCameraPosition> getCameraPosition() async => camera;
+
+  @override
+  NCameraPosition get nowCameraPosition => camera;
 
   @override
   Future<bool> updateCamera(NCameraUpdate cameraUpdate) async {

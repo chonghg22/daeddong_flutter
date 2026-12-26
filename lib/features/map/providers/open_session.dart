@@ -1,4 +1,5 @@
 import 'package:flutter/widgets.dart';
+import 'package:flutter_naver_map/flutter_naver_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:daeddong/core/analytics/analytics.dart';
@@ -33,14 +34,25 @@ class OpenSession extends StateNotifier<AppReturn> {
   /// 이번에 연 동안 가까운 화장실 카드를 더 띄우지 않는지.
   bool cardDone = false;
 
+  /// 지도 화면을 떠날 때 보던 자리. 다른 탭에 다녀오면 여기서 이어 본다.
+  NCameraPosition? camera;
+
+  /// 지도를 현재 위치로 옮기는 일이 남아 있는지. 새로 열었거나 위치를 찾다가 탭을 떠나면
+  /// 남고, 찾기가 끝나거나 사용자가 다른 곳을 보기로 하면 없어진다.
+  bool needsLocation = true;
+
   void _onResume() {
     final hiddenAt = _hiddenAt;
     _hiddenAt = null;
     if (hiddenAt == null) return;
     final away = _now().difference(hiddenAt);
-    if (away < staleAfter) return;
+    // 음수면 그사이 휴대폰 시계가 뒤로 간 것이라 얼마나 떠났는지 모른다. 오래 떠난 것으로 본다.
+    if (!away.isNegative && away < staleAfter) return;
     final reopened = away >= reopenAfter;
-    if (reopened) cardDone = false;
+    if (reopened) {
+      cardDone = false;
+      needsLocation = true;
+    }
     state = (count: state.count + 1, reopened: reopened);
   }
 

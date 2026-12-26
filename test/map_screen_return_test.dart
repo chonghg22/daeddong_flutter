@@ -445,6 +445,49 @@ void main() {
       });
     }
 
+    testWidgets('먼저 시작한 검색이 실패해도 새 검색의 결과를 보여 준다', (tester) async {
+      final harness = await _reopen(tester, [_open]);
+      await _locate(harness);
+      await tester.tap(find.byTooltip('내 위치'));
+      await harness.settle();
+      // 이전 검색은 돌아오고 몇 초 뒤 최대 대기(2분)가 끝난다.
+      await harness.goAway(stale, running: const Duration(seconds: 115));
+      expect(locating, findsOneWidget);
+      await tester.pump(const Duration(seconds: 6));
+      await harness.settle();
+      expect(find.text('현재 위치를 확인하지 못했어요.'), findsNothing);
+      expect(locating, findsOneWidget);
+      await arriveBusan(harness);
+      expect(find.text('부산 화장실'), findsOneWidget);
+      expect(harness.controller.camera.target.latitude, 35.1796);
+    });
+
+    testWidgets('새 검색을 미룬 사이 이전 검색이 실패해도 시트를 닫으면 찾는다', (tester) async {
+      final harness = await _reopen(tester, [_open]);
+      await _locate(harness);
+      await tester.tap(find.byTooltip('내 위치'));
+      await harness.settle();
+      await tester.tap(find.text('화장실 정보'));
+      await harness.settle();
+      await harness.goAway(stale, running: const Duration(seconds: 115));
+      await tester.pump(const Duration(seconds: 6));
+      await harness.settle();
+      await tester.tapAt(const Offset(400, 80));
+      await harness.settle();
+      expect(locating, findsOneWidget);
+      await arriveBusan(harness);
+      expect(find.text('부산 화장실'), findsOneWidget);
+    });
+
+    testWidgets('떠난 사이 휴대폰 시계가 뒤로 가도 다시 찾는다', (tester) async {
+      final harness = await _reopen(tester, [_open]);
+      await _locate(harness);
+      await harness.goAway(const Duration(hours: -1));
+      expect(locating, findsOneWidget);
+      await arriveBusan(harness);
+      expect(find.text('부산 화장실'), findsOneWidget);
+    });
+
     testWidgets('실패해 닫힌 카드는 내 위치로 찾으면 다시 뜬다', (tester) async {
       final harness = await _reopen(tester, [_open]);
       await _locate(harness);
