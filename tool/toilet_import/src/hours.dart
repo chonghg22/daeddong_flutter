@@ -39,11 +39,11 @@ Hours seoulHours(String raw, String closedDays) {
   if (text == '영업시작~종료') text = '영업시간 내';
 
   if (text == '상시(24시간)') {
-    return days.isEmpty ? allDayHours : _text('24시간 (${_dayNote(days)})');
+    return days.isEmpty ? allDayHours : textHours('24시간 (${_dayNote(days)})');
   }
-  if (days.isEmpty) return _definite(text) ?? _text(text);
-  if (text.endsWith('(평일)') && _weekendOnly(days)) return _text(text);
-  return _text(text.isEmpty ? '' : '$text (${_dayNote(days)})');
+  if (days.isEmpty) return definiteHours(text) ?? textHours(text);
+  if (text.endsWith('(평일)') && _weekendOnly(days)) return textHours(text);
+  return textHours(text.isEmpty ? '' : '$text (${_dayNote(days)})');
 }
 
 /// 제주시 파일의 '개방 시간 정보'.
@@ -54,7 +54,7 @@ Hours jejuHours(String raw) {
   // 평일과 주말이 같으면 매일 같은 시간이다.
   final everyDay = RegExp(r'^\(평일/주말\)([^/+]*)$').firstMatch(text);
   if (everyDay != null) text = everyDay[1]!;
-  return _definite(text) ?? _text(text);
+  return definiteHours(text) ?? textHours(text);
 }
 
 /// 쉬는 날이 있을 법한 업무기관의 이름.
@@ -93,21 +93,22 @@ Hours withoutGuessing(
             !_dailyFacilities.contains(facility) &&
             facility != '주유소 및 충전소') ||
         (isPrivate && facility == '업무시설');
-    return closedAtNight ? _text('24시간 (야간 확인 필요)') : hours;
+    return closedAtNight ? textHours('24시간 (야간 확인 필요)') : hours;
   }
   final officeHours =
       open.compareTo('08:00') >= 0 &&
       close.compareTo('16:00') >= 0 &&
       close.compareTo('18:30') <= 0;
   return office || (officeHours && !_dailyFacilities.contains(facility))
-      ? _text('$open~$close (요일 확인 필요)')
+      ? textHours('$open~$close (요일 확인 필요)')
       : hours;
 }
 
 /// 제주시 파일에서 '(평일/주말)' 처럼 매일 같은 시간이라고 적었는지.
 bool jejuStatesEveryDay(String raw) => raw.trim().startsWith('(평일/주말)');
 
-Hours? _definite(String text) {
+/// 'HH:MM~HH:MM' 처럼 분명한 시간. 아니면 null.
+Hours? definiteHours(String text) {
   final m = _range.firstMatch(text);
   if (m == null) return null;
   final start = int.parse(m[1]!), end = int.parse(m[4]!);
@@ -119,7 +120,8 @@ Hours? _definite(String text) {
   return isKnown(hours) ? hours : null;
 }
 
-Hours _text(String text) {
+/// 단정할 수 없는 시간의 원문. 너무 길거나 전화번호가 있으면 비운다.
+Hours textHours(String text) {
   if (text.isEmpty || text.length > maxTextLength || _phone.hasMatch(text)) {
     return unknownHours;
   }
