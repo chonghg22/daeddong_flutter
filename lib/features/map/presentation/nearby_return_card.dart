@@ -165,7 +165,7 @@ class _NearbyReturnCardState extends State<NearbyReturnCard> {
         icon: Icons.search_off_rounded,
         title: '$radius 안에 등록된 화장실이 없어요',
         description: widen == null
-            ? '지도를 움직여 다른 지역을 찾아보세요.'
+            ? '아는 곳이 있다면 아래 “내 화장실”에 저장해 두세요.'
             : '조금 더 멀리 있는 화장실을 찾아볼까요?',
         primaryLabel: widen == null ? null : '범위 넓히기',
         primaryIcon: Icons.zoom_out_map,
@@ -179,7 +179,7 @@ class _NearbyReturnCardState extends State<NearbyReturnCard> {
     final status = switch (pick.status) {
       OperatingStatus.open => '지금 운영중',
       OperatingStatus.closed => '지금은 운영시간이 아니에요',
-      OperatingStatus.unknown => '운영시간 미확인',
+      OperatingStatus.unknown => '시간 미확인',
     };
     return FirstRunCard(
       icon: Icons.wc_rounded,
