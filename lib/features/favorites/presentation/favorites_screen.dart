@@ -72,23 +72,40 @@ class FavoritesScreen extends ConsumerWidget {
 
   Widget _buildEmptyState() {
     return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.favorite_border, size: 64, color: Colors.grey.shade300),
-          const SizedBox(height: 16),
-          Text(
-            '저장한 화장실이 없어요',
-            style: TextStyle(fontSize: 16, color: Colors.grey.shade500),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            '지도에서 화장실을 찾아 즐겨찾기에 추가해보세요',
-            style: TextStyle(fontSize: 13, color: Colors.grey.shade400),
-          ),
-        ],
+      // 가로 화면·큰 글꼴에서 높이가 모자라면 스크롤한다.
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.favorite_border, size: 64, color: Colors.grey.shade300),
+            const SizedBox(height: 16),
+            Text(
+              '저장한 화장실이 없어요',
+              style: TextStyle(fontSize: 16, color: Colors.grey.shade500),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              '지도에서 화장실을 찾아 즐겨찾기에 추가해보세요',
+              style: TextStyle(fontSize: 13, color: Colors.grey.shade400),
+            ),
+          ],
+        ),
       ),
     );
+  }
+
+  Future<void> _delete(
+    BuildContext context,
+    Future<void> Function() action,
+  ) async {
+    try {
+      await action();
+    } catch (_) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('삭제하지 못했어요. 다시 시도해 주세요.')),
+      );
+    }
   }
 
   void _showDeleteDialog(
@@ -109,7 +126,8 @@ class FavoritesScreen extends ConsumerWidget {
             onPressed: () {
               Navigator.pop(ctx);
               if (toilet.seq != null) {
-                ref.read(favoritesProvider.notifier).removeFavorite(toilet.seq!);
+                final notifier = ref.read(favoritesProvider.notifier);
+                _delete(context, () => notifier.removeFavorite(toilet.seq!));
               }
             },
             child: const Text('삭제', style: TextStyle(color: Colors.red)),
@@ -133,7 +151,7 @@ class FavoritesScreen extends ConsumerWidget {
           TextButton(
             onPressed: () {
               Navigator.pop(ctx);
-              ref.read(favoritesProvider.notifier).clearAll();
+              _delete(context, ref.read(favoritesProvider.notifier).clearAll);
             },
             child: const Text('삭제', style: TextStyle(color: Colors.red)),
           ),

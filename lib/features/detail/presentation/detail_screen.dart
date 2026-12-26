@@ -38,16 +38,23 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
 
   Future<void> _toggleFavorite(ToiletModel toilet) async {
     final notifier = ref.read(favoritesProvider.notifier);
-    if (notifier.isFavorite(toilet.seq)) {
-      await notifier.removeFavorite(toilet.seq!);
-    } else {
-      await notifier.addFavorite(toilet);
-      unawaited(
-        ref
-            .read(reviewPromptServiceProvider)
-            .recordSuccessfulCoreActionAndMaybeRequest(
-              ReviewTrigger.favoriteAdded,
-            ),
+    // 저장하는 동안 화면을 나가면 ref 를 쓸 수 없어 먼저 읽어 둔다.
+    final reviewPrompt = ref.read(reviewPromptServiceProvider);
+    try {
+      if (notifier.isFavorite(toilet.seq)) {
+        await notifier.removeFavorite(toilet.seq!);
+      } else {
+        await notifier.addFavorite(toilet);
+        unawaited(
+          reviewPrompt.recordSuccessfulCoreActionAndMaybeRequest(
+            ReviewTrigger.favoriteAdded,
+          ),
+        );
+      }
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('즐겨찾기를 저장하지 못했어요. 다시 시도해 주세요.')),
       );
     }
   }
@@ -160,6 +167,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
         actions: [
           if (state.toilet != null)
             IconButton(
+              tooltip: isFavorite ? '즐겨찾기 삭제' : '즐겨찾기 추가',
               icon: Icon(
                 isFavorite ? Icons.favorite : Icons.favorite_border,
                 color: isFavorite ? Colors.red : null,
@@ -174,7 +182,9 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
 
   Widget _buildBody(DetailState state) {
     if (state.isLoading) {
-      return const Center(child: CircularProgressIndicator());
+      return const Center(
+        child: CircularProgressIndicator(semanticsLabel: '불러오는 중'),
+      );
     }
 
     if (state.error != null) {
@@ -209,13 +219,13 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           // ── 운영 상태 뱃지 ──
-          Row(
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
             children: [
               _OperatingBadge(status: openingHours.statusAt(DateTime.now())),
-              if (toilet.toiletType != null) ...[
-                const SizedBox(width: 8),
+              if (toilet.toiletType != null)
                 _TypeBadge(type: toilet.toiletType!),
-              ],
             ],
           ),
           const SizedBox(height: 20),
@@ -470,31 +480,35 @@ class _FacilityRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 5),
-      child: Row(
-        children: [
-          Icon(
-            icon,
-            size: 18,
-            color: available ? Colors.green.shade500 : Colors.grey.shade400,
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              label,
-              style: TextStyle(
-                fontSize: 13,
-                color: available ? Colors.black87 : Colors.grey.shade400,
+    // 화면 읽기에서 '시설 이름 + 있음/없음'을 한 번에 읽게 한다.
+    return MergeSemantics(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 5),
+        child: Row(
+          children: [
+            Icon(
+              icon,
+              size: 18,
+              color: available ? Colors.green.shade500 : Colors.grey.shade400,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontSize: 13,
+                  color: available ? Colors.black87 : Colors.grey.shade400,
+                ),
               ),
             ),
-          ),
-          Icon(
-            available ? Icons.check_circle : Icons.cancel_outlined,
-            size: 18,
-            color: available ? Colors.green.shade400 : Colors.grey.shade300,
-          ),
-        ],
+            Icon(
+              available ? Icons.check_circle : Icons.cancel_outlined,
+              semanticLabel: available ? '있음' : '없음',
+              size: 18,
+              color: available ? Colors.green.shade400 : Colors.grey.shade300,
+            ),
+          ],
+        ),
       ),
     );
   }

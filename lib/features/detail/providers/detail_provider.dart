@@ -38,10 +38,15 @@ class DetailNotifier extends StateNotifier<DetailState> {
   Future<void> loadToiletDetail(int seq) async {
     state = state.copyWith(isLoading: true, clearError: true);
     try {
-      final toilet = await _repository.getToiletDetail(seq: seq);
+      final toilet = await _repository
+          .getToiletDetail(seq: seq)
+          .timeout(kToiletRequestTimeout);
+      if (!mounted) return;
       state = state.copyWith(toilet: toilet, isLoading: false);
     } catch (e) {
       debugPrint('[DetailProvider] loadToiletDetail 오류: $e');
+      // 응답 전에 화면을 나가면 이미 dispose 된 상태다.
+      if (!mounted) return;
       state = state.copyWith(isLoading: false, error: e.toString());
     }
   }

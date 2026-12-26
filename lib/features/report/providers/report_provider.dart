@@ -39,17 +39,23 @@ class ReportNotifier extends StateNotifier<ReportState> {
     required String reportType,
     String? content,
   }) async {
+    if (state.isLoading) return;
     state = state.copyWith(isLoading: true, clearError: true, isSuccess: false);
     try {
-      await _repository.submitReport(
-        toiletSeq: toiletSeq,
-        toiletName: toiletName,
-        reportType: reportType,
-        content: content,
-      );
+      await _repository
+          .submitReport(
+            toiletSeq: toiletSeq,
+            toiletName: toiletName,
+            reportType: reportType,
+            content: content,
+          )
+          .timeout(kToiletRequestTimeout);
+      if (!mounted) return;
       state = state.copyWith(isLoading: false, isSuccess: true);
     } catch (e) {
       debugPrint('[ReportProvider] submitReport 오류: $e');
+      // 응답 전에 화면을 나가면 이미 dispose 된 상태다.
+      if (!mounted) return;
       state = state.copyWith(isLoading: false, error: e.toString());
     }
   }
