@@ -23,8 +23,17 @@
 | favorite_add / favorite_remove | 공용 화장실 즐겨찾기 추가/삭제 | 없음 |
 | my_toilet_add / my_toilet_delete | 내 화장실 추가·삭제 로컬 쓰기 성공 후 각각 1회 | 없음 |
 
+모든 이벤트의 data에는 표의 값과 함께 앱 버전이 들어간다(1.0.0+13부터. v12까지의 이벤트에는 없다).
+
+| 키 | 값 | 예 |
+| --- | --- | --- |
+| `app_version` | 버전 이름 | `1.0.0` |
+| `app_build` | Android 버전 코드. Umami가 숫자를 `13.0000`으로 저장해서 문자열로 보낸다 | `13` |
+
+값은 Flutter가 빌드할 때 `pubspec.yaml`(또는 `--build-name`/`--build-number`)에서 넣어 주는 `appBuildName`·`appBuildNumber`다. 별도 패키지나 네이티브 호출이 없다. 값이 없으면 그 키만 빼고 이벤트는 그대로 보낸다.
+
 기존 이벤트 요청의 공통 필드: `website`(사이트 id), `hostname`=`app.daeddong`, `url`=`/app`, `name`, `id`(설치마다 만든 무작위 UUID — Umami 세션·재방문 묶음용).
-내 화장실 이벤트 두 개는 설치별 `id`도 생략하고 전송은 최대 1회 시도한다. 이름·좌표·검색어·메모(출입문 비밀번호 포함)·내 화장실 식별자는 전달하지 않는다. 수정, 조회, 취소, 실패나 이미 처리한 요청은 기록하지 않는다. 네트워크 실패나 앱 종료에 따라 측정이 빠질 수 있다.
+내 화장실 이벤트 두 개는 앱 버전만 data로 보내고 설치별 `id`도 생략하며 전송은 최대 1회 시도한다. 이름·좌표·검색어·메모(출입문 비밀번호 포함)·내 화장실 식별자는 전달하지 않는다. 수정, 조회, 취소, 실패나 이미 처리한 요청은 기록하지 않는다. 네트워크 실패나 앱 종료에 따라 측정이 빠질 수 있다.
 
 User-Agent는 `Mozilla/5.0 (Linux; Android) DaeddongApp` 고정.
 
@@ -37,3 +46,46 @@ Umami 서버는 요청 IP로 국가만 추정해 저장한다(IP 자체는 저�
 
 대시보드 → 대똥여지도 앱 → Events. 재방문은 이벤트 `app_open`의 속성 `return_d1`/`return_d7` 개수.
 Umami 세션의 기기 종류는 화면 크기를 안 보내서 `desktop`으로 찍힌다(무시).
+
+### 버전별 조회 (SQL, 읽기만)
+
+Umami는 data를 `event_data`에 키마다 한 행으로 저장한다. 이벤트(`website_event`)와 `website_event_id = event_id`로 잇는다. 문자열 값은 `string_value`에 있다. v12까지의 이벤트에는 버전 행이 없으므로 `LEFT JOIN`으로 남긴다.
+
+```sql
+-- 최근 14일, 버전 코드·이벤트별 건수와 세션 수
+SELECT coalesce(b.string_value, '(v12 이하)') AS app_build,
+       e.event_name,
+       count(*) AS events,
+       count(DISTINCT e.session_id) AS sessions
+FROM website_event e
+LEFT JOIN event_data b
+  ON b.website_event_id = e.event_id
+ AND b.website_id = e.website_id
+ AND b.data_key = 'app_build'
+WHERE e.website_id = '16569683-f051-40d3-845b-ebbbf2865569'
+  AND e.created_at >= now() - interval '14 days'
+  AND e.event_name IS NOT NULL
+GROUP BY 1, 2
+ORDER BY 1, 2;
+
+-- 버전별 첫 지도 조회 성공·실패
+SELECT coalesce(b.string_value, '(v12 이하)') AS app_build,
+       r.string_value AS result,
+       count(*) AS events
+FROM website_event e
+JOIN event_data r
+  ON r.website_event_id = e.event_id
+ AND r.website_id = e.website_id
+ AND r.data_key = 'result'
+LEFT JOIN event_data b
+  ON b.website_event_id = e.event_id
+ AND b.website_id = e.website_id
+ AND b.data_key = 'app_build'
+WHERE e.website_id = '16569683-f051-40d3-845b-ebbbf2865569'
+  AND e.event_name = 'map_first_load'
+  AND e.created_at >= now() - interval '14 days'
+GROUP BY 1, 2
+ORDER BY 1, 2;
+```
+
+`my_toilet_add`·`my_toilet_delete`는 설치별 `id`가 없어 세션 수가 사용자 수와 맞지 않는다. 건수만 본다.
