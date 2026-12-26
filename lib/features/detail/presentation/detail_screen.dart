@@ -25,6 +25,8 @@ class DetailScreen extends ConsumerStatefulWidget {
 }
 
 class _DetailScreenState extends ConsumerState<DetailScreen> {
+  bool _removingMissing = false;
+
   @override
   void initState() {
     super.initState();
@@ -55,6 +57,38 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('즐겨찾기를 저장하지 못했어요. 다시 시도해 주세요.')),
+      );
+    }
+  }
+
+  // ─────────────────────── 없어진 화장실 ───────────────────────────
+
+  void _leave() {
+    final navigator = Navigator.of(context);
+    if (navigator.canPop()) {
+      navigator.pop();
+    } else {
+      context.go('/favorites');
+    }
+  }
+
+  Future<void> _removeMissingFavorite() async {
+    if (_removingMissing) return;
+    _removingMissing = true;
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await ref.read(favoritesProvider.notifier).removeFavorite(widget.seq);
+      if (!mounted) return;
+      // 지우는 사이 뒤로 갔으면 이미 돌아간 화면을 또 옮기지 않는다.
+      if (ModalRoute.of(context)?.isCurrent ?? true) _leave();
+      messenger.showSnackBar(
+        const SnackBar(content: Text('즐겨찾기에서 지웠어요.')),
+      );
+    } catch (_) {
+      _removingMissing = false;
+      if (!mounted) return;
+      messenger.showSnackBar(
+        const SnackBar(content: Text('삭제하지 못했어요. 다시 시도해 주세요.')),
       );
     }
   }
@@ -153,14 +187,21 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(detailProvider);
-    final isFavorite = ref.watch(
-      favoritesProvider.select((list) => list.any((t) => t.seq == widget.seq)),
+    // 저장해 둔 값. 서버에서 없어진 화장실은 이 이름·주소로 알려 준다.
+    final saved = ref.watch(
+      favoritesProvider.select((list) {
+        for (final toilet in list) {
+          if (toilet.seq == widget.seq) return toilet;
+        }
+        return null;
+      }),
     );
+    final isFavorite = saved != null;
 
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          state.toilet?.name ?? '화장실 상세',
+          state.toilet?.name ?? (state.notFound ? saved?.name : null) ?? '화장실 상세',
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
         ),
@@ -176,7 +217,59 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
             ),
         ],
       ),
-      body: _buildBody(state),
+      body: state.notFound ? _buildNotFound(saved) : _buildBody(state),
+    );
+  }
+
+  Widget _buildNotFound(ToiletModel? saved) {
+    return SafeArea(
+      child: Center(
+        // 큰 글꼴·가로 화면에서 높이가 모자라면 스크롤한다.
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.wrong_location_outlined,
+                size: 56,
+                color: Colors.grey.shade600,
+              ),
+              const SizedBox(height: 16),
+              const Text(
+                '더 이상 찾을 수 없는 화장실이에요',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                '화장실 정보에서 없어져 상세 내용을 볼 수 없어요.',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 14, color: Colors.grey.shade700),
+              ),
+              if (saved?.address != null) ...[
+                const SizedBox(height: 16),
+                Text(
+                  '저장한 주소: ${saved!.address}',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 13, color: Colors.grey.shade700),
+                ),
+              ],
+              const SizedBox(height: 24),
+              if (saved != null) ...[
+                FilledButton.icon(
+                  onPressed: () => unawaited(_removeMissingFavorite()),
+                  icon: const Icon(Icons.delete_outline),
+                  label: const Text('즐겨찾기에서 지우기'),
+                ),
+                const SizedBox(height: 8),
+                TextButton(onPressed: _leave, child: const Text('그대로 두기')),
+              ] else
+                FilledButton(onPressed: _leave, child: const Text('돌아가기')),
+            ],
+          ),
+        ),
+      ),
     );
   }
 

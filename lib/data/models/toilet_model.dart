@@ -1,3 +1,13 @@
+/// 요청은 성공했지만 서버에 그 화장실이 없다. 통신 실패와 구분한다.
+class ToiletNotFoundException implements Exception {
+  final int seq;
+
+  const ToiletNotFoundException(this.seq);
+
+  @override
+  String toString() => 'ToiletNotFoundException(seq: $seq)';
+}
+
 class ToiletModel {
   final int? seq;
   final String? name;
