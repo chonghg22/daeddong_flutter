@@ -60,6 +60,35 @@ void main() {
     expect(jsonDecode(saved.first), jsonDecode(_v12Entry));
   });
 
+  test('편의 시설 값이 null·빈 문자열이어도 저장하고 그대로 되살린다', () async {
+    SharedPreferences.setMockInitialValues({});
+    const values = <String?>['Y', 'N', null, ''];
+    final notifier = FavoritesNotifier();
+    for (final (i, value) in values.indexed) {
+      await notifier.addFavorite(
+        ToiletModel(
+          seq: i,
+          babyYn: value,
+          unusualYn: value,
+          cctvYn: value,
+          alarmYn: value,
+        ),
+      );
+    }
+
+    final restored = FavoritesNotifier();
+    await restored.loadFavorites();
+    for (final (i, toilet) in restored.debugState.indexed) {
+      expect([
+        toilet.babyYn,
+        toilet.unusualYn,
+        toilet.cctvYn,
+        toilet.alarmYn,
+      ], List.filled(4, values[i]));
+    }
+    expect(restored.debugState, hasLength(values.length));
+  });
+
   test('깨진 항목이 있어도 나머지를 읽고, 저장할 때 원문을 지우지 않는다', () async {
     SharedPreferences.setMockInitialValues({
       _key: ['{broken', _v12Entry],

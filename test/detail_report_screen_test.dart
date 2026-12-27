@@ -134,6 +134,106 @@ void main() {
     expect(find.byTooltip('즐겨찾기 추가'), findsOneWidget);
   });
 
+  testWidgets('편의 시설은 Y만 있음, N만 없음이고 나머지는 정보 없음으로 보이고 읽힌다', (tester) async {
+    Future<void> show(String? value) async {
+      await tester.pumpWidget(const SizedBox());
+      await pumpScreen(tester, detail);
+      repository.details.last.complete(
+        ToiletModel(
+          seq: 1,
+          babyYn: value,
+          unusualYn: value,
+          cctvYn: value,
+          alarmYn: value,
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+    }
+
+    const labels = ['기저귀 교환대', '장애인 화장실', 'CCTV', '비상벨'];
+    final cases = <String?, String>{
+      'Y': '있음',
+      'N': '없음',
+      null: '정보 없음',
+      '': '정보 없음',
+      'y': '정보 없음',
+      'U': '정보 없음',
+    };
+    for (final MapEntry(key: value, value: status) in cases.entries) {
+      await show(value);
+      for (final label in labels) {
+        expect(
+          find.bySemanticsLabel(RegExp('^$label\n$status\$')),
+          findsOneWidget,
+          reason: '$label: $value',
+        );
+      }
+      expect(
+        find.byIcon(Icons.check_circle),
+        findsNWidgets(status == '있음' ? 4 : 0),
+      );
+      expect(
+        find.byIcon(Icons.cancel_outlined),
+        findsNWidgets(status == '없음' ? 4 : 0),
+      );
+      expect(find.text('정보 없음'), findsNWidgets(status == '정보 없음' ? 4 : 0));
+    }
+  });
+
+  testWidgets('편의 시설 네 칸은 각자의 값을 보여 주고 정보 없음은 없음과 색이 다르다', (tester) async {
+    Future<void> show(ToiletModel toilet) async {
+      await tester.pumpWidget(const SizedBox());
+      await pumpScreen(tester, detail);
+      repository.details.last.complete(toilet);
+      await tester.pump();
+      await tester.pump();
+    }
+
+    void expectRows(List<String> statuses) {
+      const labels = ['기저귀 교환대', '장애인 화장실', 'CCTV', '비상벨'];
+      for (final (i, label) in labels.indexed) {
+        expect(
+          find.bySemanticsLabel(RegExp('^$label\n${statuses[i]}\$')),
+          findsOneWidget,
+          reason: label,
+        );
+      }
+    }
+
+    // 두 번에 걸친 값의 짝이 칸마다 달라, 어느 두 칸이 뒤바뀌어도 잡힌다.
+    await show(
+      const ToiletModel(seq: 1, babyYn: 'N', unusualYn: 'Y', cctvYn: 'N'),
+    );
+    expectRows(['없음', '있음', '없음', '정보 없음']);
+
+    await show(
+      const ToiletModel(seq: 1, babyYn: 'Y', unusualYn: 'N', alarmYn: 'N'),
+    );
+    expectRows(['있음', '없음', '정보 없음', '없음']);
+
+    // 장애인 화장실은 '없음', CCTV 는 '정보 없음' 줄이다.
+    Color? textColor(String text) =>
+        tester.widget<Text>(find.text(text)).style?.color;
+    Color? iconColor(IconData icon) =>
+        tester.widget<Icon>(find.byIcon(icon)).color;
+
+    expect(
+      iconColor(Icons.videocam_outlined),
+      isNot(iconColor(Icons.accessible)),
+    );
+    expect(textColor('CCTV'), isNot(textColor('장애인 화장실')));
+    // '없음' 쪽 X 아이콘은 두 칸(장애인·비상벨)에 있다.
+    final noColors = {
+      textColor('장애인 화장실'),
+      for (final icon in tester.widgetList<Icon>(
+        find.byIcon(Icons.cancel_outlined),
+      ))
+        icon.color,
+    };
+    expect(noColors, isNot(contains(textColor('정보 없음'))));
+  });
+
   testWidgets('작은 화면에서 글꼴 200%여도 상세와 제보가 넘치지 않는다', (tester) async {
     const size = Size(320, 568);
     await pumpScreen(tester, detail, size: size, textScale: 2);
@@ -141,6 +241,8 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(find.text('개방화장실'), findsOneWidget);
+    // _toilet 은 장애인·비상벨 값이 없어 가장 긴 상태 글자가 함께 놓인다.
+    expect(find.text('정보 없음'), findsNWidgets(2));
 
     await tester.pumpWidget(const SizedBox());
     await pumpScreen(tester, report, size: size, textScale: 2);
