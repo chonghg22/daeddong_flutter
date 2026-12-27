@@ -17,7 +17,15 @@ ImportRow nationalRow(
 }) {
   String text(String key) =>
       '${r[key] ?? ''}'.replaceAll(RegExp(r'\s+'), ' ').trim();
-  int count(String key) => int.tryParse(text(key)) ?? 0;
+
+  // 'N' 인데 설치 장소가 적혀 있으면 어느 쪽이 맞는지 모른다.
+  bool? facility(String key, [String? place]) {
+    final answer = yesNo(text(key));
+    return answer == false && place != null && text(place).isNotEmpty
+        ? null
+        : answer;
+  }
+
   final road = text('LCTN_ROAD_NM_ADDR'), lot = text('LCTN_LOTNO_ADDR');
   final name = text('RSTRM_NM');
   final region = regionOf(road) ?? regionOf(lot) ?? managingRegion;
@@ -50,11 +58,21 @@ ImportRow nationalRow(
           ),
     countMan: int.tryParse(text('MALE_TOILT_CNT')),
     countWomen: int.tryParse(text('FEMALE_TOILT_CNT')),
-    baby: text('DIAP_EXCHCON_EN') == 'Y',
-    disabled:
-        count('MALE_FRDBL_TOILT_CNT') + count('FEMALE_FRDBL_TOILT_CNT') > 0,
-    cctv: text('RSTRM_ENTRAN_CCTV_INSTL_EN') == 'Y',
-    alarm: text('EMRGNCBLL_INSTL_YN') == 'Y',
+    baby: facility('DIAP_EXCHCON_EN', 'DIAP_EXCHCON_PLC'),
+    disabled: disabledFromCounts(
+      disabledToilets: [
+        text('MALE_FRDBL_TOILT_CNT'),
+        text('FEMALE_FRDBL_TOILT_CNT'),
+      ],
+      disabledUrinals: text('MALE_FRDBL_URNL_CNT'),
+      others: [
+        text('MALE_TOILT_CNT'),
+        text('MALE_URNL_CNT'),
+        text('FEMALE_TOILT_CNT'),
+      ],
+    ),
+    cctv: facility('RSTRM_ENTRAN_CCTV_INSTL_EN'),
+    alarm: facility('EMRGNCBLL_INSTL_YN', 'EMRGNCBLL_INSTL_PLC'),
     coordinateDoubt: switch (located?.precision) {
       Precision.neighbor => '좌표가 같은 길의 이웃 건물',
       Precision.lot => '지번으로만 찾은 좌표',

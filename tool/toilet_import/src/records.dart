@@ -34,10 +34,13 @@ class ImportRow {
   final String? managingGu;
   final int? countMan;
   final int? countWomen;
-  final bool baby;
-  final bool disabled;
-  final bool cctv;
-  final bool alarm;
+
+  /// 시설이 있으면 true, 원본이 없다고 했으면 false, 알 수 없으면 null.
+  /// 앱은 null 을 "정보 없음"으로 보여 준다. 짐작으로 false 를 넣지 않는다.
+  final bool? baby;
+  final bool? disabled;
+  final bool? cctv;
+  final bool? alarm;
 
   /// 좌표를 믿고 넣기 어려운 이유. 없으면 null.
   final String? coordinateDoubt;
@@ -59,14 +62,36 @@ class ImportRow {
     this.managingGu,
     this.countMan,
     this.countWomen,
-    this.baby = false,
-    this.disabled = false,
-    this.cctv = false,
-    this.alarm = false,
+    this.baby,
+    this.disabled,
+    this.cctv,
+    this.alarm,
     this.coordinateDoubt,
   });
 
   String get address => road.isNotEmpty ? road : lot;
+}
+
+/// 'Y' 와 'N' 만 답으로 본다. 빈칸이나 다른 글자는 모르는 것이다.
+bool? yesNo(String? value) => switch (value?.trim().toUpperCase()) {
+  'Y' => true,
+  'N' => false,
+  _ => null,
+};
+
+/// 변기 수로 본 장애인 화장실 유무.
+///
+/// 장애인 소변기만 있거나 변기 수가 모두 0 이면 없다고 말할 수 없다.
+bool? disabledFromCounts({
+  required List<String?> disabledToilets,
+  required String? disabledUrinals,
+  required List<String?> others,
+}) {
+  int? count(String? value) => int.tryParse(value?.trim() ?? '');
+  final toilets = disabledToilets.map(count).toList();
+  if (toilets.any((n) => (n ?? 0) > 0)) return true;
+  if (toilets.contains(null) || (count(disabledUrinals) ?? 0) > 0) return null;
+  return others.any((v) => (count(v) ?? 0) > 0) ? false : null;
 }
 
 final _gu = RegExp(r'서울특별시\s+(\S+구)(?=\s|$)');
@@ -107,15 +132,16 @@ ImportRow seoulRow(Map<String, String> r) {
       isPrivate: isPrivate ?? false,
     ),
     managingGu: r['구 명칭']!.isEmpty ? null : r['구 명칭'],
-    baby: r['편의시설 (기타설비)']!.contains('기저귀'),
-    disabled: r['장애인화장실 현황']!.isNotEmpty,
-    cctv: signs.contains('CCTV'),
-    alarm: signs.contains('비상벨'),
+    // 서울 원본은 있는 것만 적고 "없음"은 적지 않는다. 비상벨만 적힌 행도
+    // 다른 자료에는 CCTV 가 있는 일이 많아, 적히지 않은 것은 모두 모름이다.
+    baby: r['편의시설 (기타설비)']!.contains('기저귀') ? true : null,
+    disabled: r['장애인화장실 현황']!.isNotEmpty ? true : null,
+    cctv: signs.contains('CCTV') ? true : null,
+    alarm: signs.contains('비상벨') ? true : null,
   );
 }
 
 ImportRow jejuRow(Map<String, String> r) {
-  int count(String key) => int.tryParse(r[key]!) ?? 0;
   final isPrivate = r['화장실 소유 구분 명'] == '민간';
   final name = _squash(r['화장실 명']!);
   final facility = r['구분 명']!;
@@ -144,10 +170,14 @@ ImportRow jejuRow(Map<String, String> r) {
           ),
     countMan: int.tryParse(r['남성 대변기 수']!),
     countWomen: int.tryParse(r['여성 대변기 수']!),
-    baby: r['기저귀 교환대 설치 여부'] == 'Y',
-    disabled: count('남성 장애인 대변기 수') + count('여성 장애인 대변기 수') > 0,
-    cctv: r['화장실 입구 CCTV 설치 여부'] == 'Y',
-    alarm: r['비상 벨 설치 여부'] == 'Y',
+    baby: yesNo(r['기저귀 교환대 설치 여부']),
+    disabled: disabledFromCounts(
+      disabledToilets: [r['남성 장애인 대변기 수'], r['여성 장애인 대변기 수']],
+      disabledUrinals: r['남성 장애인 소변기 수'],
+      others: [r['남성 대변기 수'], r['남성 소변기 수'], r['여성 대변기 수']],
+    ),
+    cctv: yesNo(r['화장실 입구 CCTV 설치 여부']),
+    alarm: yesNo(r['비상 벨 설치 여부']),
   );
 }
 

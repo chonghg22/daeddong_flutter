@@ -11,7 +11,13 @@ const _columns = [
 
 String _q(Object? value) =>
     value == null ? 'null' : "'${'$value'.replaceAll("'", "''")}'";
-String _yn(bool value) => value ? "'Y'" : "'N'";
+
+/// 모르면 null 을 적는다. 칸을 빼면 표의 기본값 'N' 이 들어간다.
+String _yn(bool? value) => switch (value) {
+  true => "'Y'",
+  false => "'N'",
+  null => 'null',
+};
 
 String _values(ImportRow r) => [
   _q(r.source), _q(r.id), _q(r.name), _q(r.lat), _q(r.lng), //

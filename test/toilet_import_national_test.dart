@@ -175,6 +175,41 @@ void main() {
       expect(sql, isNot(contains('홍길동')));
     });
 
+    test('시설은 원본이 N 이라고 한 것만 없음이고 어긋나거나 비면 모름이다', () {
+      ImportRow row(Map<String, dynamic> cells) =>
+          nationalRow(_api(cells), located, managingRegion: '경기 수원시');
+      const none = {
+        'MALE_FRDBL_TOILT_CNT': '0',
+        'FEMALE_FRDBL_TOILT_CNT': '0',
+        'MALE_FRDBL_URNL_CNT': '0',
+        'RSTRM_ENTRAN_CCTV_INSTL_EN': 'N',
+        'EMRGNCBLL_INSTL_YN': 'N',
+      };
+      final no = row(none);
+      expect(
+        (no.disabled, no.baby, no.cctv, no.alarm),
+        (false, false, false, false),
+      );
+
+      final unclear = row({
+        ...none,
+        'MALE_FRDBL_URNL_CNT': '1',
+        'DIAP_EXCHCON_PLC': '여자화장실',
+        'RSTRM_ENTRAN_CCTV_INSTL_EN': '',
+        'EMRGNCBLL_INSTL_PLC': '여자화장실',
+      });
+      expect(
+        (unclear.disabled, unclear.baby, unclear.cctv, unclear.alarm),
+        (null, null, null, null),
+      );
+      expect(
+        row({...none, 'MALE_TOILT_CNT': '0', 'FEMALE_TOILT_CNT': '0'}).disabled,
+        isNull,
+      );
+      expect(row({'EMRGNCBLL_INSTL_YN': 'Y'}).alarm, isTrue);
+      expect(row({}).cctv, isNull);
+    });
+
     test('쉬는 요일이 없는 낮 시간은 공원 등에서만 확정한다', () {
       Hours hours(String name) => nationalRow(
         _api({'RSTRM_NM': name, 'SE_NM': '공중화장실', 'OPN_HR_DTL': '09:00~18:00'}),
