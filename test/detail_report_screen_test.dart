@@ -134,6 +134,53 @@ void main() {
     expect(find.byTooltip('즐겨찾기 추가'), findsOneWidget);
   });
 
+  testWidgets('편의 시설은 Y만 있음, N만 없음이고 나머지는 정보 없음으로 보이고 읽힌다', (tester) async {
+    Future<void> show(String? value) async {
+      await tester.pumpWidget(const SizedBox());
+      await pumpScreen(tester, detail);
+      repository.details.last.complete(
+        ToiletModel(
+          seq: 1,
+          babyYn: value,
+          unusualYn: value,
+          cctvYn: value,
+          alarmYn: value,
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+    }
+
+    const labels = ['기저귀 교환대', '장애인 화장실', 'CCTV', '비상벨'];
+    final cases = <String?, String>{
+      'Y': '있음',
+      'N': '없음',
+      null: '정보 없음',
+      '': '정보 없음',
+      'y': '정보 없음',
+      'U': '정보 없음',
+    };
+    for (final MapEntry(key: value, value: status) in cases.entries) {
+      await show(value);
+      for (final label in labels) {
+        expect(
+          find.bySemanticsLabel(RegExp('^$label\n$status\$')),
+          findsOneWidget,
+          reason: '$label: $value',
+        );
+      }
+      expect(
+        find.byIcon(Icons.check_circle),
+        findsNWidgets(status == '있음' ? 4 : 0),
+      );
+      expect(
+        find.byIcon(Icons.cancel_outlined),
+        findsNWidgets(status == '없음' ? 4 : 0),
+      );
+      expect(find.text('정보 없음'), findsNWidgets(status == '정보 없음' ? 4 : 0));
+    }
+  });
+
   testWidgets('작은 화면에서 글꼴 200%여도 상세와 제보가 넘치지 않는다', (tester) async {
     const size = Size(320, 568);
     await pumpScreen(tester, detail, size: size, textScale: 2);
@@ -141,6 +188,8 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(find.text('개방화장실'), findsOneWidget);
+    // _toilet 은 장애인·비상벨 값이 없어 가장 긴 상태 글자가 함께 놓인다.
+    expect(find.text('정보 없음'), findsNWidgets(2));
 
     await tester.pumpWidget(const SizedBox());
     await pumpScreen(tester, report, size: size, textScale: 2);

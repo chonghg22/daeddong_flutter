@@ -359,22 +359,22 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
               _FacilityRow(
                 icon: Icons.child_care,
                 label: '기저귀 교환대',
-                available: toilet.babyYn == 'Y',
+                value: toilet.babyYn,
               ),
               _FacilityRow(
                 icon: Icons.accessible,
                 label: '장애인 화장실',
-                available: toilet.unusualYn == 'Y',
+                value: toilet.unusualYn,
               ),
               _FacilityRow(
                 icon: Icons.videocam_outlined,
                 label: 'CCTV',
-                available: toilet.cctvYn == 'Y',
+                value: toilet.cctvYn,
               ),
               _FacilityRow(
                 icon: Icons.notifications_active_outlined,
                 label: '비상벨',
-                available: toilet.alarmYn == 'Y',
+                value: toilet.alarmYn,
               ),
             ],
           ),
@@ -563,43 +563,64 @@ class _InfoRow extends StatelessWidget {
 class _FacilityRow extends StatelessWidget {
   final IconData icon;
   final String label;
-  final bool available;
+
+  /// 원본의 Y/N 값. 그 밖의 값은 모르는 것이라 '없음'으로 단정하지 않는다.
+  final String? value;
 
   const _FacilityRow({
     required this.icon,
     required this.label,
-    required this.available,
+    required this.value,
   });
 
   @override
   Widget build(BuildContext context) {
-    // 화면 읽기에서 '시설 이름 + 있음/없음'을 한 번에 읽게 한다.
+    final (iconColor, labelColor, status) = switch (value) {
+      'Y' => (
+          Colors.green.shade500,
+          Colors.black87,
+          Icon(
+            Icons.check_circle,
+            semanticLabel: '있음',
+            size: 18,
+            color: Colors.green.shade400,
+          ) as Widget,
+        ),
+      'N' => (
+          Colors.grey.shade400,
+          Colors.grey.shade400,
+          Icon(
+            Icons.cancel_outlined,
+            semanticLabel: '없음',
+            size: 18,
+            color: Colors.grey.shade300,
+          ),
+        ),
+      _ => (
+          Colors.grey.shade600,
+          Colors.grey.shade700,
+          Text(
+            '정보 없음',
+            style: TextStyle(fontSize: 13, color: Colors.grey.shade700),
+          ),
+        ),
+    };
+    // 화면 읽기에서 '시설 이름 + 있음/없음/정보 없음'을 한 번에 읽게 한다.
     return MergeSemantics(
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 5),
         child: Row(
           children: [
-            Icon(
-              icon,
-              size: 18,
-              color: available ? Colors.green.shade500 : Colors.grey.shade400,
-            ),
+            Icon(icon, size: 18, color: iconColor),
             const SizedBox(width: 8),
             Expanded(
               child: Text(
                 label,
-                style: TextStyle(
-                  fontSize: 13,
-                  color: available ? Colors.black87 : Colors.grey.shade400,
-                ),
+                style: TextStyle(fontSize: 13, color: labelColor),
               ),
             ),
-            Icon(
-              available ? Icons.check_circle : Icons.cancel_outlined,
-              semanticLabel: available ? '있음' : '없음',
-              size: 18,
-              color: available ? Colors.green.shade400 : Colors.grey.shade300,
-            ),
+            const SizedBox(width: 8),
+            status,
           ],
         ),
       ),
