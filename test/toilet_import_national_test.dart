@@ -210,6 +210,33 @@ void main() {
       expect(row({}).cctv, isNull);
     });
 
+    test('noIsUnknown 이면 N 만 모름이 되고 나머지는 같다', () {
+      ImportRow row(bool noIsUnknown) => nationalRow(
+        _api({
+          'MALE_FRDBL_TOILT_CNT': '0',
+          'FEMALE_FRDBL_TOILT_CNT': '0',
+          'RSTRM_ENTRAN_CCTV_INSTL_EN': 'N',
+          'EMRGNCBLL_INSTL_YN': 'Y',
+        }),
+        located,
+        managingRegion: '경기 수원시',
+        noIsUnknown: noIsUnknown,
+      );
+      final keep = row(false), unknown = row(true);
+      expect(
+        (keep.baby, keep.disabled, keep.cctv, keep.alarm),
+        (false, false, false, true),
+      );
+      expect(
+        (unknown.baby, unknown.disabled, unknown.cctv, unknown.alarm),
+        (null, null, null, true),
+      );
+      expect(
+        (unknown.id, unknown.address, unknown.hours, unknown.countWomen),
+        (keep.id, keep.address, keep.hours, keep.countWomen),
+      );
+    });
+
     test('쉬는 요일이 없는 낮 시간은 공원 등에서만 확정한다', () {
       Hours hours(String name) => nationalRow(
         _api({'RSTRM_NM': name, 'SE_NM': '공중화장실', 'OPN_HR_DTL': '09:00~18:00'}),

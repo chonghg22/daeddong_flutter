@@ -8,12 +8,14 @@ import 'records.dart';
 /// 새 행안부 API(public_restroom_info_v2)의 한 행을 앱 형식으로 바꾼다.
 ///
 /// 전화번호와 관리기관 칸은 받을 때 버린다. 여기서도 읽지 않는다.
+/// [noIsUnknown] 이면 원본의 'N' 도 모르는 것으로 보고 시설 칸에 '있음' 만 남긴다.
 ImportRow nationalRow(
   Map<String, dynamic> r,
   Located? located, {
   String? managingRegion,
   double? metersFromVillage,
   bool sourcesConflict = false,
+  bool noIsUnknown = false,
 }) {
   String text(String key) =>
       '${r[key] ?? ''}'.replaceAll(RegExp(r'\s+'), ' ').trim();
@@ -25,6 +27,8 @@ ImportRow nationalRow(
         ? null
         : answer;
   }
+
+  bool? stated(bool? answer) => noIsUnknown && answer == false ? null : answer;
 
   final road = text('LCTN_ROAD_NM_ADDR'), lot = text('LCTN_LOTNO_ADDR');
   final name = text('RSTRM_NM');
@@ -58,21 +62,23 @@ ImportRow nationalRow(
           ),
     countMan: int.tryParse(text('MALE_TOILT_CNT')),
     countWomen: int.tryParse(text('FEMALE_TOILT_CNT')),
-    baby: facility('DIAP_EXCHCON_EN', 'DIAP_EXCHCON_PLC'),
-    disabled: disabledFromCounts(
-      disabledToilets: [
-        text('MALE_FRDBL_TOILT_CNT'),
-        text('FEMALE_FRDBL_TOILT_CNT'),
-      ],
-      disabledUrinals: text('MALE_FRDBL_URNL_CNT'),
-      others: [
-        text('MALE_TOILT_CNT'),
-        text('MALE_URNL_CNT'),
-        text('FEMALE_TOILT_CNT'),
-      ],
+    baby: stated(facility('DIAP_EXCHCON_EN', 'DIAP_EXCHCON_PLC')),
+    disabled: stated(
+      disabledFromCounts(
+        disabledToilets: [
+          text('MALE_FRDBL_TOILT_CNT'),
+          text('FEMALE_FRDBL_TOILT_CNT'),
+        ],
+        disabledUrinals: text('MALE_FRDBL_URNL_CNT'),
+        others: [
+          text('MALE_TOILT_CNT'),
+          text('MALE_URNL_CNT'),
+          text('FEMALE_TOILT_CNT'),
+        ],
+      ),
     ),
-    cctv: facility('RSTRM_ENTRAN_CCTV_INSTL_EN'),
-    alarm: facility('EMRGNCBLL_INSTL_YN', 'EMRGNCBLL_INSTL_PLC'),
+    cctv: stated(facility('RSTRM_ENTRAN_CCTV_INSTL_EN')),
+    alarm: stated(facility('EMRGNCBLL_INSTL_YN', 'EMRGNCBLL_INSTL_PLC')),
     coordinateDoubt: switch (located?.precision) {
       Precision.neighbor => '좌표가 같은 길의 이웃 건물',
       Precision.lot => '지번으로만 찾은 좌표',

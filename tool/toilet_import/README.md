@@ -77,7 +77,8 @@ dart run tool/toilet_import/national_preview.dart \
   --national <전국.jsonl> --points <좌표.tsv> --existing <toilet.jsonl> \
   --boundaries <시군구.json> --out <저장소 밖 폴더> \
   --planned <서울·제주 결과의 add.csv> --held <서울·제주 결과의 review.csv> \
-  [--entrances <출입구 좌표.tsv>] [--region '경기 수원시'] [--write-sql]
+  [--entrances <출입구 좌표.tsv>] [--region '경기 수원시'] \
+  [--facility-no keep|null] [--write-sql]
 ```
 
 - 기존 행과는 관리번호로 잇습니다. 지역이 합쳐져 가운데 지자체 코드만 바뀐 번호는 이름까지 같을 때 잇습니다.
@@ -85,8 +86,10 @@ dart run tool/toilet_import/national_preview.dart \
 - 원본에 '공공'으로 적혔어도 이름이 주유소·빌딩·병원 등이면 민간으로 옮깁니다(`src/ownership.dart`). 애매하면 나중에 넣는 민간 쪽으로 보냅니다.
 - 민간의 24시간은 주유소·충전소·휴게소에서만 그대로 두고, 나머지는 `24시간 (야간 확인 필요)`로 넣습니다.
 - '8시간'처럼 언제 여는지 알 수 없거나 숫자가 깨진 시간 문구는 비웁니다. 직원용 화장실은 뺍니다.
+- 서울·제주 행을 이미 DB에 넣은 뒤에는 `--existing`에 그 행이 들어 있으므로 `--planned`를 뺍니다.
 - `--held`를 주면 서울·제주 자료에서 미룬 행과 이름이 같은 행도 미룹니다.
 - 지도에 안 나오는 기존 행과 이름이 같으면 넣지 않습니다. 새로 넣기보다 그 행에 좌표를 채우는 편이 맞습니다.
+- `--facility-no`는 원본이 '없음(N)'이라고 적은 시설을 어떻게 넣을지 고릅니다. `keep`(기본값)은 `N` 그대로, `null`은 모르는 값으로 바꿔 '있음'만 남깁니다. 고르는 행과 다른 칸은 같습니다.
 - `external_source`는 `mois_restroom_v2`, 민간은 `mois_restroom_v2_private`입니다.
 - 전화번호와 관리기관 칸은 받을 때 버립니다.
 - `build_points.dart`와 같은 모양의 TSV(`R/L, 시군구, 길이나 동, 본번, 부번, 위도, 경도`)를 만들어 `--entrances`로 주면 그 좌표를 먼저 씁니다. 상가 자료의 좌표와 200m 넘게 다르면 확인 필요로 둡니다.

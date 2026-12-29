@@ -30,7 +30,13 @@ Future<void> main(List<String> args) async {
     '--boundaries',
     '--out',
   ];
-  const optional = ['--entrances', '--planned', '--held', '--region'];
+  const optional = [
+    '--entrances',
+    '--planned',
+    '--held',
+    '--region',
+    '--facility-no',
+  ];
   final options = <String, String>{};
   var writeSql = false;
   for (var i = 0; i < args.length; i++) {
@@ -44,6 +50,11 @@ Future<void> main(List<String> args) async {
   }
   final missing = required.where((k) => !options.containsKey(k));
   if (missing.isNotEmpty) _fail('필요한 인자: ${missing.join(' ')}');
+
+  final facilityNo = options['--facility-no'] ?? 'keep';
+  if (!const {'keep', 'null'}.contains(facilityNo)) {
+    _fail('--facility-no 는 keep 이나 null 입니다.');
+  }
 
   final raw = _readJsonLines(options['--national']!);
   final existing = [
@@ -98,6 +109,7 @@ Future<void> main(List<String> args) async {
       located,
       managingRegion: managed,
       sourcesConflict: conflict,
+      noIsUnknown: facilityNo == 'null',
       metersFromVillage: located == null
           ? null
           : points.metersFromVillage(
@@ -186,7 +198,8 @@ dart run tool/toilet_import/national_preview.dart \\
   --national <전국.jsonl> --points <좌표.tsv> --existing <toilet.jsonl> \\
   --boundaries <시군구 GeoJSON> --out <결과 폴더> \\
   [--entrances <출입구 좌표.tsv>] \\
-  [--planned <서울·제주 add.csv>] [--held <서울·제주 review.csv>] [--region '경기 수원시'] [--write-sql]
+  [--planned <서울·제주 add.csv>] [--held <서울·제주 review.csv>] [--region '경기 수원시'] \\
+  [--facility-no keep|null] [--write-sql]
 ''');
   exit(64);
 }
