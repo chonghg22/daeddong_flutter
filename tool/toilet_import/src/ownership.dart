@@ -3,7 +3,7 @@
 /// 새 행안부 자료에는 주유소나 상가 건물이 '지방공공기관' 으로 적힌 행이 많다.
 /// 공공을 먼저 넣고 민간을 나중에 확인하므로, 애매하면 민간 쪽으로 보낸다.
 bool looksPrivate(String name) {
-  if (_landmark.hasMatch(name)) return false;
+  if (namesPlaceNearby(name)) return false;
   if (_fuel.hasMatch(name) && !_publicFuel.hasMatch(name)) return true;
   if (_company.hasMatch(name)) return true;
   if (_public.hasMatch(name)) return false;
@@ -17,6 +17,8 @@ bool opensAtNight(String name) =>
 
 /// '예식장 뒤', '카페 앞 공중화장실' 처럼 건물은 위치를 알려 주는 말일 뿐이다.
 /// '접수 옆' 처럼 건물 안의 자리는 층이 함께 적혀 있다.
+bool namesPlaceNearby(String name) => _landmark.hasMatch(name);
+
 final _landmark = RegExp(
   r'^(?!.*\d층).*[가-힣)]\s*(옆|앞|뒤|밑|건너|맞은편|인근)(\s|\)|화장실|공중|야외|$)',
 );

@@ -122,10 +122,14 @@ Future<void> main(List<String> args) async {
     );
     if (isNotOpen(r)) {
       early.add(Decision(row, Verdict.drop, '미개방'));
+    } else if (isRestricted(row.name)) {
+      early.add(Decision(row, Verdict.drop, '일반인이 들어갈 수 없는 곳'));
     } else if (hidden.contains('$region|${normalizeForLink(row.name)}')) {
       early.add(Decision(row, Verdict.review, '지도에 안 나오는 기존 행과 이름이 같음'));
     } else if (held.contains('$region|${normalizeForLink(row.name)}')) {
       early.add(Decision(row, Verdict.review, '서울·제주 자료에서 미룬 행과 이름이 같음'));
+    } else if (holdReason(row) case final reason?) {
+      early.add(Decision(row, Verdict.review, reason));
     } else {
       rows.add(row);
     }

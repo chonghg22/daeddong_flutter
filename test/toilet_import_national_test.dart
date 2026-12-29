@@ -65,6 +65,28 @@ void main() {
     expect((a!.name, a.main), ('장안로89번길', 47));
   });
 
+  test('띄어 쓴 가길, 나길도 큰길의 건물로 읽지 않는다', () {
+    for (final (spaced, name, main) in [
+      ('서울특별시 동작구 사당로 2가길 102 (사당동)', '사당로2가길', 102),
+      ('서울특별시 동작구 사당로 23나길 5-1', '사당로23나길', 5),
+      ('경기도 수원시 장안로 89번가길 4', '장안로89번가길', 4),
+      ('경기도 수원시 장안로 12번안길 4', '장안로12번안길', 4),
+    ]) {
+      final key = roadKeyOf(spaced, regionOf(spaced))!;
+      expect((key.name, key.main), (name, main));
+      // 겹침을 볼 때도 붙여 쓴 주소와 같고 큰길의 건물과는 다르다.
+      final joined = spaced.replaceFirst('로 ', '로');
+      expect(addressKeysOf(spaced), addressKeysOf(joined));
+      expect(
+        addressKeysOf(spaced).intersection(
+          addressKeysOf(spaced.replaceFirst(RegExp(r'[가-힣]+길 .*'), '')),
+        ),
+        isEmpty,
+      );
+    }
+    expect(roadKeyOf('서울특별시 동작구 사당로 2', '서울 동작구')!.name, '사당로');
+  });
+
   group('좌표 찾기', () {
     test('도로명, 지번 순으로 찾는다', () {
       final points = _points();
@@ -160,6 +182,35 @@ void main() {
         reason: '$input',
       );
     });
+  });
+
+  test('오전에 닫는 오기 의심 시간만 시간 미확인으로 보인다', () {
+    OpeningHours shown(String detail) {
+      final h = nationalHours('정시', detail);
+      return OpeningHours.parse(h.open, h.close);
+    }
+
+    for (final detail in ['06:00~10:00', '05:30~10:30', '08:00~12:00']) {
+      final hours = shown(detail);
+      expect(hours.label, '$detail (시간 확인 필요)');
+      expect(hours.isAllDay, isFalse);
+      for (var h = 0; h < 24; h++) {
+        expect(
+          hours.statusAt(DateTime(2026, 12, 30, h)),
+          OperatingStatus.unknown,
+        );
+      }
+    }
+    for (final detail in [
+      '09:00~12:00', '10:00~14:00', '14:00~18:00', '06:00~13:00', //
+      '18:00~10:00', '06:00~22:00',
+    ]) {
+      expect(
+        shown(detail).statusAt(DateTime(2026, 12, 30, 12)),
+        isNot(OperatingStatus.unknown),
+        reason: detail,
+      );
+    }
   });
 
   group('행 변환', () {
@@ -258,6 +309,60 @@ void main() {
       expect(isNotOpen(_api({'RSTRM_NM': '마트(4층 직원용)'})), isTrue);
       expect(isNotOpen(_api({'RSTRM_NM': '마트(지하1층 직원)'})), isTrue);
       expect(isNotOpen(_api({'RSTRM_NM': '한국교직원공제회관'})), isFalse);
+    });
+
+    test('일반인이 못 들어가는 곳은 빼고, 주변을 가리키는 이름은 남긴다', () {
+      for (final name in [
+        '가나고등학교(기숙사 1층)', '다라공항 도착장(보호구역)', '다라공항 면세구역', //
+      ]) {
+        expect(isRestricted(name), isTrue, reason: name);
+      }
+      for (final name in ['어린이보호구역 공중화장실', '기숙사 앞 화장실', '여성문화회관']) {
+        expect(isRestricted(name), isFalse, reason: name);
+      }
+    });
+
+    test('돌봄 시설, 학교, 탑승 구역은 확인 전까지 미룬다', () {
+      String? reason(String name, [String hours = '09:00~18:00']) => holdReason(
+        nationalRow(
+          _api({'RSTRM_NM': name, 'OPN_HR_DTL': hours}),
+          located,
+          managingRegion: '경기 수원시',
+        ),
+      );
+      for (final name in [
+        '가나가정폭력상담소', '가나유치원', '가나요양원', '가나초등학교', '가나중고등학교 본관', //
+        '가나공항(2층출발1번게이트앞)',
+      ]) {
+        expect(reason(name), isNotNull, reason: name);
+      }
+      for (final name in [
+        '가나요양병원', '가나대학교', '가나직업전문학교', '가나초등학교 앞 화장실', '가나중학교입구', //
+        '가나공항(1층대합실 1번게이트)', '가나시장(5번 게이트쪽)',
+      ]) {
+        expect(reason(name), isNull, reason: name);
+      }
+      expect(reason('가나고등학교(체육관)', '06:00~22:00'), isNull);
+      expect(reason('가나고등학교(체육관)', ''), isNotNull);
+    });
+
+    test('이름 앞의 깨진 글자는 떼고 깨진 주소는 미룬다', () {
+      ImportRow row(Map<String, dynamic> cells) =>
+          nationalRow(_api(cells), located, managingRegion: '경기 수원시');
+      expect(row({'RSTRM_NM': '?가나터미널'}).name, '가나터미널');
+      expect(row({'RSTRM_NM': '가나?터미널'}).name, '가나?터미널');
+      final broken = row({'LCTN_ROAD_NM_ADDR': '경기도 수원시 ?가나로 1'});
+      expect(holdReason(broken), '주소에 깨진 글자가 있음');
+    });
+
+    test('사람이 고친 공공·민간 구분을 먼저 따른다', () {
+      bool? isPrivate(String id, String owner) => nationalRow(
+        _api({'MNG_NO': id, 'RSTRM_PSN_SE_NM': owner, 'RSTRM_NM': '가나'}),
+        located,
+      ).isPrivate;
+      expect(isPrivate('202358100000100194', '공공기관-지방자치단체'), isTrue);
+      expect(isPrivate('202555400000100427', '민간'), isFalse);
+      expect(isPrivate('1', '민간'), isTrue);
     });
 
     test('공공으로 적힌 주유소와 상가 건물은 민간으로 옮긴다', () {

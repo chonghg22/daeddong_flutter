@@ -64,10 +64,16 @@ final _lot = RegExp(
   r'([가-힣]+[0-9]*(?:동|가|리))\s*(산)?\s*(\d+)(?:\s*-\s*(\d+))?(?!\d)(?!\s*[층동호가])',
 );
 
-String _clean(String address) => address
-    .replaceAll(RegExp(r'\([^)]*\)'), ' ')
-    // '장안로 89번길 47' 과 '장안로89번길 47' 은 같은 길이다.
-    .replaceAllMapped(RegExp(r'로\s+(\d+번?길)'), (m) => '로${m[1]}');
+String _clean(String address) =>
+    joinBranchRoads(address.replaceAll(RegExp(r'\([^)]*\)'), ' '));
+
+/// '장안로 89번길 47', '사당로 2가길 102' 를 '장안로89번길 47', '사당로2가길 102' 로 붙인다.
+///
+/// 붙이지 않으면 '사당로 2' 라는 다른 건물로 읽는다.
+String joinBranchRoads(String address) => address.replaceAllMapped(
+  RegExp(r'로\s+(\d+번?[가나다라마바사아자차카타파하안]?길)'),
+  (m) => '로${m[1]}',
+);
 
 AddressKey? roadKeyOf(String address, String? region) {
   final m = _road.firstMatch(_clean(address));

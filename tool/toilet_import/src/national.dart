@@ -1,5 +1,6 @@
 import 'address.dart';
 import 'geo.dart';
+import 'held.dart';
 import 'hours.dart';
 import 'ownership.dart';
 import 'points.dart';
@@ -31,9 +32,12 @@ ImportRow nationalRow(
   bool? stated(bool? answer) => noIsUnknown && answer == false ? null : answer;
 
   final road = text('LCTN_ROAD_NM_ADDR'), lot = text('LCTN_LOTNO_ADDR');
-  final name = text('RSTRM_NM');
+  // 원본에서 깨진 글자가 이름 앞에 붙은 행이 있다.
+  final name = text('RSTRM_NM').replaceFirst(RegExp('^$_broken+ ?'), '');
   final region = regionOf(road) ?? regionOf(lot) ?? managingRegion;
-  final isPrivate = text('RSTRM_PSN_SE_NM') == '민간' || looksPrivate(name);
+  final isPrivate =
+      ownerCorrections[text('MNG_NO')] ??
+      (text('RSTRM_PSN_SE_NM') == '민간' || looksPrivate(name));
   final type = text('SE_NM');
   final hours = nationalHours(text('OPN_HR'), text('OPN_HR_DTL'));
   return ImportRow(
@@ -103,6 +107,39 @@ bool isNotOpen(Map<String, dynamic> r) =>
       r['OPN_HR_DTL'],
     ].any((v) => RegExp('미개방|폐쇄').hasMatch('${v ?? ''}')) ||
     RegExp(r'직원\s*(용|전용)|\S\s직원\)').hasMatch('${r['RSTRM_NM'] ?? ''}');
+
+const _broken = '[?？\uFFFD]';
+
+/// 문이 열려 있어도 일반인은 들어갈 수 없는 곳인지. 넣지 않는다.
+bool isRestricted(String name) =>
+    !namesPlaceNearby(name) && _restricted.hasMatch(name);
+
+final _restricted = RegExp(
+  // '어린이보호구역' 은 도로의 구역이라 따로 선 말만 본다.
+  r'기숙사|(?<![가-힣])보호\s*구역|면세\s*구역|격리\s*대합실',
+);
+
+/// 이용자를 보내도 되는지 확인하기 전에는 미룰 이유. 없으면 null.
+String? holdReason(ImportRow row) {
+  final name = row.name;
+  if (RegExp(_broken).hasMatch(row.address)) return '주소에 깨진 글자가 있음';
+  if (careFacilities.contains(row.id)) return '보호·돌봄 시설이라 개방 확인 필요';
+  if (namesPlaceNearby(name)) return null;
+  if (_care.hasMatch(name)) return '보호·돌봄 시설이라 개방 확인 필요';
+  if (_boarding.hasMatch(name)) return '공항·항만의 탑승 구역으로 보임';
+  if (_school.hasMatch(name)) {
+    // 시간이 적힌 체육관과 운동장은 주민에게 여는 곳으로 본다. 불규칙이면 시간이 남지 않는다.
+    final opens =
+        RegExp('체육관|운동장').hasMatch(name) &&
+        RegExp(r'\d:\d\d').hasMatch(row.hours.close ?? '');
+    if (!opens) return '초·중·고등학교라 개방 확인 필요';
+  }
+  return null;
+}
+
+final _care = RegExp(r'상담소|유치원|어린이집|요양원|양로원|보육원|재활원|주간\s*보호');
+final _boarding = RegExp(r'출국장|출국대기장|입국장|탑승구|탑승동|출발\s*\d+번\s*게이트');
+final _school = RegExp(r'(초등|중|고등)학교(?!\s*입구)');
 
 /// 관리번호. 지역이 합쳐지면 가운데 지자체 코드만 바뀌므로 따로 비교한다.
 final _maNum = RegExp(r'^(\d{4})(\d{7})(\d{7})$');
@@ -187,7 +224,11 @@ Hours nationalHours(String category, String detail) {
   if (meansAllDay) return allDayHours;
   final hours = definiteHours(text);
   if (hours == (open: '00:00', close: '00:00')) return allDayHours;
-  if (hours != null) return hours;
+  if (hours != null) {
+    return _closesTooEarly(hours)
+        ? textHours('${hours.open}~${hours.close} (시간 확인 필요)')
+        : hours;
+  }
   return _meaningless(text) ? unknownHours : textHours(text);
 }
 
@@ -202,6 +243,15 @@ bool _meaningless(String text) =>
     RegExp(r'^\d{1,2}(:\d{2}){1,2}$').hasMatch(text) ||
     RegExp(r':(?!\d\d(?!\d))|(?<!\d):|(?<![\d:])\d{4}(?!\d)').hasMatch(text) ||
     _endsBeforeStart(text);
+
+/// '06:00~10:00' 처럼 아침에 열어 오전에 닫는 시간. 밤 10시를 잘못 적은 것으로 보인다.
+///
+/// 앱이 낮에 "운영종료" 로 단정하지 않게 문구로만 넣는다. 오후에 닫는 짧은 시간은 그대로 둔다.
+bool _closesTooEarly(Hours hours) =>
+    hours.open!.compareTo('05:00') >= 0 &&
+    hours.open!.compareTo('09:00') < 0 &&
+    hours.close!.compareTo('10:00') >= 0 &&
+    hours.close!.compareTo('12:00') <= 0;
 
 /// '9:00-5:00' 처럼 오전·오후가 빠져 거꾸로 읽히는 시간.
 bool _endsBeforeStart(String text) {

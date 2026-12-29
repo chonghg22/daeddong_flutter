@@ -1,3 +1,4 @@
+import 'address.dart';
 import 'geo.dart';
 import 'held.dart';
 import 'records.dart';
@@ -333,7 +334,7 @@ final _lot = RegExp(
 
 /// 주소를 '시군구|도로 번호' 와 '시군구|동 번지' 꼴로 바꾼다.
 Set<String> addressKeysOf(String address) {
-  final text = address.replaceAll(RegExp(r'\s+'), ' ').trim();
+  final text = joinBranchRoads(address.replaceAll(RegExp(r'\s+'), ' ').trim());
   final region = RegExp(r'(\S+?(?:시|구|군))(?=\s)').allMatches(text);
   if (region.isEmpty) return {};
   final area = region.last[1]!;
