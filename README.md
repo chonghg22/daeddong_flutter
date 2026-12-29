@@ -106,7 +106,7 @@ lib/
 - URL: `https://REDACTED_SUPABASE_HOST`
 - Anon Key: `.env`에서 로드
 - 테이블: 화장실 위치 데이터
-- 동기화 자산: `supabase/`, `docs/supabase-sync-runbook.md`
+- 동기화 자산: `supabase/`, `docs/supabase-sync-runbook.md`, `docs/nearby-toilets-query.md`
 
 ### 네이버 지도 API
 - Client ID: `REDACTED_NAVER_CLIENT_ID`
