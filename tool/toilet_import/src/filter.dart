@@ -1,3 +1,4 @@
+import 'address.dart';
 import 'geo.dart';
 import 'held.dart';
 import 'records.dart';
@@ -126,6 +127,9 @@ Decision? _checkPlace(
   if (duplicate != null) {
     return Decision(row, Verdict.review, '사람이 찾은 겹침 의심', duplicate);
   }
+  if (namesPerson.contains(row.id)) {
+    return Decision(row, Verdict.review, '이름에 개인 이름이 들어 있음');
+  }
   if (row.managingGu != null && row.managingGu != row.gungu) {
     return Decision(
       row,
@@ -152,9 +156,15 @@ Decision? _checkPlace(
   return null;
 }
 
-Decision _checkType(ImportRow row) => row.isPrivate == null
-    ? Decision(row, Verdict.review, '공공·민간 구분 없음')
-    : Decision(row, Verdict.add);
+Decision _checkType(ImportRow row) {
+  if (row.isPrivate == null) {
+    return Decision(row, Verdict.review, '공공·민간 구분 없음');
+  }
+  if (row.coordinateDoubt case final doubt?) {
+    return Decision(row, Verdict.review, doubt);
+  }
+  return Decision(row, Verdict.add);
+}
 
 (Verdict, String) _compare(_Place a, _Place b) {
   final meters = distanceMeters(a.lat, a.lng, b.lat, b.lng);
@@ -324,7 +334,7 @@ final _lot = RegExp(
 
 /// 주소를 '시군구|도로 번호' 와 '시군구|동 번지' 꼴로 바꾼다.
 Set<String> addressKeysOf(String address) {
-  final text = address.replaceAll(RegExp(r'\s+'), ' ').trim();
+  final text = joinBranchRoads(address.replaceAll(RegExp(r'\s+'), ' ').trim());
   final region = RegExp(r'(\S+?(?:시|구|군))(?=\s)').allMatches(text);
   if (region.isEmpty) return {};
   final area = region.last[1]!;

@@ -31,7 +31,7 @@ Future<void> main(List<String> args) async {
     final request = await client.getUrl(
       Uri.parse(
         '${env['SUPABASE_URL']}/rest/v1/toilet'
-        '?select=seq,name,address,latitude,longitude,open_yn'
+        '?select=seq,name,address,latitude,longitude,open_yn,ma_num'
         '&order=seq&limit=1000&seq=gt.$last',
       ),
     );

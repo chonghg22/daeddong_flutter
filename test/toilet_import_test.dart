@@ -253,6 +253,69 @@ void main() {
       expect(sql, isNot(contains('홍길동')));
     });
 
+    test('서울 원본에 적히지 않은 시설은 없음이 아니라 모름이다', () {
+      (bool?, bool?, bool?, bool?) facilities(Map<String, String> cells) {
+        final row = seoulRow(_seoulCsv(cells));
+        return (row.disabled, row.baby, row.cctv, row.alarm);
+      }
+
+      const blank = {'장애인화장실 현황': '', '편의시설 (기타설비)': '', '안내표지': ''};
+      expect(facilities(blank), (null, null, null, null));
+      expect(facilities({...blank, '안내표지': '비상벨(남)|비상벨(여)|'}), (
+        null,
+        null,
+        null,
+        true,
+      ));
+      expect(facilities({...blank, '안내표지': '출입구CCTV|'}), (
+        null,
+        null,
+        true,
+        null,
+      ));
+      expect(
+        facilities({'장애인화장실 현황': '여자|', '편의시설 (기타설비)': '기타|', '안내표지': '기타|'}),
+        (true, null, null, null),
+      );
+      expect(facilities({...blank, '편의시설 (기타설비)': '기저귀 교환대(장애인_남)|'}), (
+        null,
+        true,
+        null,
+        null,
+      ));
+    });
+
+    test('SQL 은 모르는 시설을 기본값 N 에 맡기지 않고 null 로 적는다', () {
+      String sql(Map<String, String> cells) =>
+          buildLoadSql([seoulRow(_seoulCsv(cells))]);
+      expect(
+        sql({'장애인화장실 현황': '', '편의시설 (기타설비)': '', '안내표지': '비상벨(여)|'}),
+        contains("null, null, null, 'Y', 'Y', now(), true)"),
+      );
+      expect(sql({}), contains("'Y', 'Y', 'Y', 'Y', 'Y', now(), true)"));
+      expect(sql({}), contains('baby_yn, unusual_yn, cctv_yn, alarm_yn'));
+    });
+
+    test('Y 와 N 만 답으로 본다', () {
+      expect(['Y', 'N', 'n', ' y '].map(yesNo), [true, false, false, true]);
+      expect(['', '-', '미상', null].map(yesNo), everyElement(isNull));
+    });
+
+    test('장애인 화장실은 변기 수를 제대로 적은 행만 없다고 한다', () {
+      bool? of(List<String?> toilets, String? urinals, List<String?> others) =>
+          disabledFromCounts(
+            disabledToilets: toilets,
+            disabledUrinals: urinals,
+            others: others,
+          );
+      expect(of(['0', '1'], '0', ['0', '0']), isTrue);
+      expect(of([null, '1'], null, []), isTrue);
+      expect(of(['0', '0'], '0', ['1', '0']), isFalse);
+      expect(of(['0', '0'], '1', ['1', '1']), isNull);
+      expect(of(['0', '0'], '0', ['0', '0']), isNull);
+      expect(of(['0', ''], '0', ['1', '1']), isNull);
+    });
+
     test('공원·지하철은 공중화장실, 유형이 비면 구분 없음', () {
       final park = seoulRow(_seoulCsv({'유형': '공공개방|', '소재지': '공원 및 하천변|'}));
       expect((park.toiletType, park.isPrivate), ('공중화장실', false));
@@ -283,6 +346,12 @@ void main() {
         '남성 장애인 대변기 수': '0',
         '여성 장애인 대변기 수': '0',
       });
+      final facilities = row('상시');
+      expect(
+        (facilities.disabled, facilities.baby, facilities.cctv),
+        (false, false, false),
+      );
+      expect(facilities.alarm, isFalse);
       expect(row('09:00~18:00').hours, (
         open: null,
         close: '09:00~18:00 (요일 확인 필요)',

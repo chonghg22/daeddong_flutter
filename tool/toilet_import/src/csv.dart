@@ -53,6 +53,31 @@ List<Map<String, String>> parseCsv(String text) {
   ];
 }
 
+/// 줄바꿈이 없는 CSV 한 줄. 큰 파일을 줄 단위로 읽을 때 쓴다.
+List<String> parseCsvLine(String line) {
+  final text = line.startsWith('\uFEFF') ? line.substring(1) : line;
+  final cells = <String>[];
+  final cell = StringBuffer();
+  var quoted = false;
+  for (var i = 0; i < text.length; i++) {
+    final c = text[i];
+    if (c == '"') {
+      if (quoted && i + 1 < text.length && text[i + 1] == '"') {
+        cell.write('"');
+        i++;
+      } else {
+        quoted = !quoted;
+      }
+    } else if (c == ',' && !quoted) {
+      cells.add(cell.toString().trim());
+      cell.clear();
+    } else {
+      cell.write(c);
+    }
+  }
+  return cells..add(cell.toString().trim());
+}
+
 String toCsv(List<List<Object?>> rows) => rows
     .map(
       (row) => row
