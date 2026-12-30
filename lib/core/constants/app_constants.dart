@@ -11,6 +11,11 @@ class AppConstants {
   static const double defaultLat = 37.5665;
   static const double defaultLng = 126.9780;
 
+  /// 앱 안 개인정보처리방침 링크(GitHub Pages, 저장소 daeddong-privacy).
+  /// 방침을 옮기면 여기와 Play Console 을 함께 바꾼다.
+  static const String privacyPolicyUrl =
+      'https://chonghg22.github.io/daeddong-privacy/';
+
   // ── AdMob ──────────────────────────────────────────────────────────
   static const bool _isRelease = bool.fromEnvironment('dart.vm.product');
 

@@ -25,6 +25,8 @@ class DetailScreen extends ConsumerStatefulWidget {
 }
 
 class _DetailScreenState extends ConsumerState<DetailScreen> {
+  bool _removingMissing = false;
+
   @override
   void initState() {
     super.initState();
@@ -38,16 +40,55 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
 
   Future<void> _toggleFavorite(ToiletModel toilet) async {
     final notifier = ref.read(favoritesProvider.notifier);
-    if (notifier.isFavorite(toilet.seq)) {
-      await notifier.removeFavorite(toilet.seq!);
+    // 저장하는 동안 화면을 나가면 ref 를 쓸 수 없어 먼저 읽어 둔다.
+    final reviewPrompt = ref.read(reviewPromptServiceProvider);
+    try {
+      if (notifier.isFavorite(toilet.seq)) {
+        await notifier.removeFavorite(toilet.seq!);
+      } else {
+        await notifier.addFavorite(toilet);
+        unawaited(
+          reviewPrompt.recordSuccessfulCoreActionAndMaybeRequest(
+            ReviewTrigger.favoriteAdded,
+          ),
+        );
+      }
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('즐겨찾기를 저장하지 못했어요. 다시 시도해 주세요.')),
+      );
+    }
+  }
+
+  // ─────────────────────── 없어진 화장실 ───────────────────────────
+
+  void _leave() {
+    final navigator = Navigator.of(context);
+    if (navigator.canPop()) {
+      navigator.pop();
     } else {
-      await notifier.addFavorite(toilet);
-      unawaited(
-        ref
-            .read(reviewPromptServiceProvider)
-            .recordSuccessfulCoreActionAndMaybeRequest(
-              ReviewTrigger.favoriteAdded,
-            ),
+      context.go('/favorites');
+    }
+  }
+
+  Future<void> _removeMissingFavorite() async {
+    if (_removingMissing) return;
+    _removingMissing = true;
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await ref.read(favoritesProvider.notifier).removeFavorite(widget.seq);
+      if (!mounted) return;
+      // 지우는 사이 뒤로 갔으면 이미 돌아간 화면을 또 옮기지 않는다.
+      if (ModalRoute.of(context)?.isCurrent ?? true) _leave();
+      messenger.showSnackBar(
+        const SnackBar(content: Text('즐겨찾기에서 지웠어요.')),
+      );
+    } catch (_) {
+      _removingMissing = false;
+      if (!mounted) return;
+      messenger.showSnackBar(
+        const SnackBar(content: Text('삭제하지 못했어요. 다시 시도해 주세요.')),
       );
     }
   }
@@ -146,20 +187,28 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(detailProvider);
-    final isFavorite = ref.watch(
-      favoritesProvider.select((list) => list.any((t) => t.seq == widget.seq)),
+    // 저장해 둔 값. 서버에서 없어진 화장실은 이 이름·주소로 알려 준다.
+    final saved = ref.watch(
+      favoritesProvider.select((list) {
+        for (final toilet in list) {
+          if (toilet.seq == widget.seq) return toilet;
+        }
+        return null;
+      }),
     );
+    final isFavorite = saved != null;
 
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          state.toilet?.name ?? '화장실 상세',
+          state.toilet?.name ?? (state.notFound ? saved?.name : null) ?? '화장실 상세',
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
         ),
         actions: [
           if (state.toilet != null)
             IconButton(
+              tooltip: isFavorite ? '즐겨찾기 삭제' : '즐겨찾기 추가',
               icon: Icon(
                 isFavorite ? Icons.favorite : Icons.favorite_border,
                 color: isFavorite ? Colors.red : null,
@@ -168,13 +217,67 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
             ),
         ],
       ),
-      body: _buildBody(state),
+      body: state.notFound ? _buildNotFound(saved) : _buildBody(state),
+    );
+  }
+
+  Widget _buildNotFound(ToiletModel? saved) {
+    return SafeArea(
+      child: Center(
+        // 큰 글꼴·가로 화면에서 높이가 모자라면 스크롤한다.
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.wrong_location_outlined,
+                size: 56,
+                color: Colors.grey.shade600,
+              ),
+              const SizedBox(height: 16),
+              const Text(
+                '더 이상 찾을 수 없는 화장실이에요',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                '화장실 정보에서 없어져 상세 내용을 볼 수 없어요.',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 14, color: Colors.grey.shade700),
+              ),
+              if (saved?.address != null) ...[
+                const SizedBox(height: 16),
+                Text(
+                  '저장한 주소: ${saved!.address}',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 13, color: Colors.grey.shade700),
+                ),
+              ],
+              const SizedBox(height: 24),
+              if (saved != null) ...[
+                FilledButton.icon(
+                  onPressed: () => unawaited(_removeMissingFavorite()),
+                  icon: const Icon(Icons.delete_outline),
+                  label: const Text('즐겨찾기에서 지우기'),
+                ),
+                const SizedBox(height: 8),
+                TextButton(onPressed: _leave, child: const Text('그대로 두기')),
+              ] else
+                FilledButton(onPressed: _leave, child: const Text('돌아가기')),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
   Widget _buildBody(DetailState state) {
     if (state.isLoading) {
-      return const Center(child: CircularProgressIndicator());
+      return const Center(
+        child: CircularProgressIndicator(semanticsLabel: '불러오는 중'),
+      );
     }
 
     if (state.error != null) {
@@ -209,13 +312,13 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           // ── 운영 상태 뱃지 ──
-          Row(
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
             children: [
               _OperatingBadge(status: openingHours.statusAt(DateTime.now())),
-              if (toilet.toiletType != null) ...[
-                const SizedBox(width: 8),
+              if (toilet.toiletType != null)
                 _TypeBadge(type: toilet.toiletType!),
-              ],
             ],
           ),
           const SizedBox(height: 20),
@@ -256,22 +359,22 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
               _FacilityRow(
                 icon: Icons.child_care,
                 label: '기저귀 교환대',
-                available: toilet.babyYn == 'Y',
+                value: toilet.babyYn,
               ),
               _FacilityRow(
                 icon: Icons.accessible,
                 label: '장애인 화장실',
-                available: toilet.unusualYn == 'Y',
+                value: toilet.unusualYn,
               ),
               _FacilityRow(
                 icon: Icons.videocam_outlined,
                 label: 'CCTV',
-                available: toilet.cctvYn == 'Y',
+                value: toilet.cctvYn,
               ),
               _FacilityRow(
                 icon: Icons.notifications_active_outlined,
                 label: '비상벨',
-                available: toilet.alarmYn == 'Y',
+                value: toilet.alarmYn,
               ),
             ],
           ),
@@ -460,41 +563,66 @@ class _InfoRow extends StatelessWidget {
 class _FacilityRow extends StatelessWidget {
   final IconData icon;
   final String label;
-  final bool available;
+
+  /// 원본의 Y/N 값. 그 밖의 값은 모르는 것이라 '없음'으로 단정하지 않는다.
+  final String? value;
 
   const _FacilityRow({
     required this.icon,
     required this.label,
-    required this.available,
+    required this.value,
   });
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 5),
-      child: Row(
-        children: [
+    final (iconColor, labelColor, status) = switch (value) {
+      'Y' => (
+          Colors.green.shade500,
+          Colors.black87,
           Icon(
-            icon,
+            Icons.check_circle,
+            semanticLabel: '있음',
             size: 18,
-            color: available ? Colors.green.shade500 : Colors.grey.shade400,
+            color: Colors.green.shade400,
+          ) as Widget,
+        ),
+      'N' => (
+          Colors.grey.shade400,
+          Colors.grey.shade400,
+          Icon(
+            Icons.cancel_outlined,
+            semanticLabel: '없음',
+            size: 18,
+            color: Colors.grey.shade300,
           ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              label,
-              style: TextStyle(
-                fontSize: 13,
-                color: available ? Colors.black87 : Colors.grey.shade400,
+        ),
+      _ => (
+          Colors.grey.shade600,
+          Colors.grey.shade700,
+          Text(
+            '정보 없음',
+            style: TextStyle(fontSize: 13, color: Colors.grey.shade700),
+          ),
+        ),
+    };
+    // 화면 읽기에서 '시설 이름 + 있음/없음/정보 없음'을 한 번에 읽게 한다.
+    return MergeSemantics(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 5),
+        child: Row(
+          children: [
+            Icon(icon, size: 18, color: iconColor),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                label,
+                style: TextStyle(fontSize: 13, color: labelColor),
               ),
             ),
-          ),
-          Icon(
-            available ? Icons.check_circle : Icons.cancel_outlined,
-            size: 18,
-            color: available ? Colors.green.shade400 : Colors.grey.shade300,
-          ),
-        ],
+            const SizedBox(width: 8),
+            status,
+          ],
+        ),
       ),
     );
   }

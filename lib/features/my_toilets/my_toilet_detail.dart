@@ -22,7 +22,8 @@ Future<void> openMyToiletPreview(BuildContext context, MyToilet place) async {
       final color = Theme.of(sheetContext).colorScheme;
       return SafeArea(
         top: false,
-        child: Padding(
+        // 가로 화면·큰 글꼴에서 높이가 모자라면 스크롤한다.
+        child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
           child: Column(
             mainAxisSize: MainAxisSize.min,

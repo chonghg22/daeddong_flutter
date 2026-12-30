@@ -58,7 +58,8 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
             duration: Duration(seconds: 2),
           ),
         );
-        Navigator.pop(context);
+        // 이미 뒤로 나가는 중이면 pop 이 아래 상세 화면까지 닫는다.
+        if (ModalRoute.of(context)?.isCurrent ?? false) Navigator.pop(context);
       }
     });
 
@@ -110,23 +111,37 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
                   children: _reportTypes.map((type) {
                     final selected = _selectedType == type;
                     final color = Theme.of(context).colorScheme.primary;
-                    return InkWell(
-                      onTap: () => setState(() => _selectedType = type),
-                      borderRadius: BorderRadius.circular(8),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 10),
-                        child: Row(
-                          children: [
-                            Icon(
-                              selected
-                                  ? Icons.radio_button_checked
-                                  : Icons.radio_button_unchecked,
-                              size: 20,
-                              color: selected ? color : Colors.grey.shade400,
+                    return MergeSemantics(
+                      child: Semantics(
+                        inMutuallyExclusiveGroup: true,
+                        checked: selected,
+                        child: InkWell(
+                          onTap: () => setState(() => _selectedType = type),
+                          borderRadius: BorderRadius.circular(8),
+                          child: Padding(
+                            // 아이콘 20 + 위아래 14 = 터치 높이 48
+                            padding: const EdgeInsets.symmetric(vertical: 14),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  selected
+                                      ? Icons.radio_button_checked
+                                      : Icons.radio_button_unchecked,
+                                  size: 20,
+                                  color: selected
+                                      ? color
+                                      : Colors.grey.shade400,
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Text(
+                                    type,
+                                    style: const TextStyle(fontSize: 14),
+                                  ),
+                                ),
+                              ],
                             ),
-                            const SizedBox(width: 12),
-                            Text(type, style: const TextStyle(fontSize: 14)),
-                          ],
+                          ),
                         ),
                       ),
                     );
@@ -187,7 +202,9 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
                           width: 20,
                           height: 20,
                           child: CircularProgressIndicator(
-                              strokeWidth: 2, color: Colors.white),
+                              strokeWidth: 2,
+                              color: Colors.white,
+                              semanticsLabel: '제출 중'),
                         )
                       : const Text('제출', style: TextStyle(fontSize: 16)),
                 ),

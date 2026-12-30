@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import 'package:daeddong/core/constants/app_constants.dart';
+import 'package:daeddong/core/utils/safe_launch.dart';
 
 import 'package:daeddong/core/widgets/admob_banner_widget.dart';
 import 'package:daeddong/data/models/toilet_model.dart';
@@ -8,7 +12,9 @@ import 'package:daeddong/features/favorites/providers/favorites_provider.dart';
 import 'package:daeddong/features/my_toilets/my_toilets_list.dart';
 
 class FavoritesScreen extends ConsumerWidget {
-  const FavoritesScreen({super.key});
+  final UrlLaunchFn launcher;
+
+  const FavoritesScreen({super.key, this.launcher = launchUrl});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -34,6 +40,15 @@ class FavoritesScreen extends ConsumerWidget {
                           )
                         : const SizedBox.shrink(),
                   ),
+                PopupMenuButton<void>(
+                  tooltip: '더보기',
+                  itemBuilder: (_) => [
+                    PopupMenuItem<void>(
+                      onTap: () => _openPrivacyPolicy(context),
+                      child: const Text('개인정보처리방침'),
+                    ),
+                  ],
+                ),
               ],
               bottom: const TabBar(
                 tabs: [
@@ -70,25 +85,54 @@ class FavoritesScreen extends ConsumerWidget {
     );
   }
 
+  Future<void> _openPrivacyPolicy(BuildContext context) async {
+    final opened = await safeLaunchUrl(
+      Uri.parse(AppConstants.privacyPolicyUrl),
+      mode: LaunchMode.externalApplication,
+      launcher: launcher,
+    );
+    if (opened || !context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('개인정보처리방침을 열 수 없어요.')),
+    );
+  }
+
   Widget _buildEmptyState() {
     return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.favorite_border, size: 64, color: Colors.grey.shade300),
-          const SizedBox(height: 16),
-          Text(
-            '저장한 화장실이 없어요',
-            style: TextStyle(fontSize: 16, color: Colors.grey.shade500),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            '지도에서 화장실을 찾아 즐겨찾기에 추가해보세요',
-            style: TextStyle(fontSize: 13, color: Colors.grey.shade400),
-          ),
-        ],
+      // 가로 화면·큰 글꼴에서 높이가 모자라면 스크롤한다.
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.favorite_border, size: 64, color: Colors.grey.shade300),
+            const SizedBox(height: 16),
+            Text(
+              '저장한 화장실이 없어요',
+              style: TextStyle(fontSize: 16, color: Colors.grey.shade500),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              '지도에서 화장실을 찾아 즐겨찾기에 추가해보세요',
+              style: TextStyle(fontSize: 13, color: Colors.grey.shade400),
+            ),
+          ],
+        ),
       ),
     );
+  }
+
+  Future<void> _delete(
+    BuildContext context,
+    Future<void> Function() action,
+  ) async {
+    try {
+      await action();
+    } catch (_) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('삭제하지 못했어요. 다시 시도해 주세요.')),
+      );
+    }
   }
 
   void _showDeleteDialog(
@@ -109,7 +153,8 @@ class FavoritesScreen extends ConsumerWidget {
             onPressed: () {
               Navigator.pop(ctx);
               if (toilet.seq != null) {
-                ref.read(favoritesProvider.notifier).removeFavorite(toilet.seq!);
+                final notifier = ref.read(favoritesProvider.notifier);
+                _delete(context, () => notifier.removeFavorite(toilet.seq!));
               }
             },
             child: const Text('삭제', style: TextStyle(color: Colors.red)),
@@ -133,7 +178,7 @@ class FavoritesScreen extends ConsumerWidget {
           TextButton(
             onPressed: () {
               Navigator.pop(ctx);
-              ref.read(favoritesProvider.notifier).clearAll();
+              _delete(context, ref.read(favoritesProvider.notifier).clearAll);
             },
             child: const Text('삭제', style: TextStyle(color: Colors.red)),
           ),

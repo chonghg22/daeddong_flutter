@@ -51,6 +51,7 @@ class UmamiClient {
     required this.config,
     required this.sessionId,
     required this.userAgent,
+    this.commonData = const {},
     UmamiSender? sender,
     this.maxQueue = 20,
     this.maxAttempts = 3,
@@ -59,6 +60,9 @@ class UmamiClient {
   final UmamiConfig config;
   final String sessionId;
   final String userAgent;
+
+  /// 모든 이벤트의 data 에 함께 넣는 값(앱 버전). 비어 있으면 넣지 않는다.
+  final Map<String, Object> commonData;
   final int maxQueue;
 
   /// 한 이벤트를 최대 몇 번까지 보내 볼지(넘으면 버림).
@@ -145,7 +149,8 @@ class UmamiClient {
       'name': name,
       if (includeSession) 'id': sessionId,
     };
-    if (data != null && data.isNotEmpty) payload['data'] = data;
+    final allData = {...?data, ...commonData};
+    if (allData.isNotEmpty) payload['data'] = allData;
     return jsonEncode({'type': 'event', 'payload': payload});
   }
 
