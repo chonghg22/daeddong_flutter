@@ -32,6 +32,20 @@ import 'package:daeddong/features/my_toilets/my_toilets_store.dart';
 
 // 필터 칩 바 높이 (포지셔닝 계산에 사용)
 const double _kFilterBarHeight = 52.0;
+
+const double _kBannerHeight = 50.0;
+
+/// 화면 아래쪽 자리. 네이버 로고는 앱의 UI 에 가려지면 안 된다(네이버 지도 SDK
+/// 안내서). 좁은 화면은 아래에서부터 광고, 로고, 버튼 순으로 쌓고, 가로 화면처럼 넓으면
+/// 가운데 광고(폭 320)의 왼쪽에 로고를 둔다. 광고가 안 떠도 로고는 움직이지 않는다.
+({double logo, double controls}) _bottomSlots(double width) {
+  const logoSize = Size(48, 17);
+  final besideBanner = width >= 320 + 2 * (16 + logoSize.width + 8);
+  if (besideBanner) return (logo: 16, controls: _kBannerHeight + 12);
+  const logo = _kBannerHeight + 6;
+  return (logo: logo, controls: logo + logoSize.height + 6);
+}
+
 final _initialMapSeenProvider = StateProvider<bool>((ref) => false);
 
 /// 안내 카드의 단계. [returning] 은 두 번째 실행부터 뜨는 가까운 화장실 카드이고,
@@ -1398,7 +1412,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     final topPadding = MediaQuery.of(context).padding.top;
     final mapState = ref.watch(mapProvider);
 
-    const double bannerHeight = 50.0;
+    final slots = _bottomSlots(MediaQuery.sizeOf(context).width);
     final showFirstRun = _firstRunStage != _FirstRunStage.hidden;
 
     return Scaffold(
@@ -1409,6 +1423,8 @@ class _MapScreenState extends ConsumerState<MapScreen> {
             NaverMap(
               options: NaverMapViewOptions(
                 initialCameraPosition: _initialCamera,
+                // contentPadding 과 달리 지도 중심은 그대로다.
+                logoMargin: EdgeInsets.fromLTRB(16, 16, 12, slots.logo),
               ),
               // Avoid the assertion reproduced during Android cluster transitions.
               clusterOptions: defaultTargetPlatform == TargetPlatform.android
@@ -1484,7 +1500,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
           // ── API 에러 카드 ──
           if (mapState.error != null && !showFirstRun)
             Positioned(
-              bottom: bannerHeight + 76,
+              bottom: slots.controls + 64,
               left: 16,
               right: 16,
               child: Material(
@@ -1520,7 +1536,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
           // ── 안내 카드 · 내 위치 · 내 화장실 ──
           Positioned(
             top: topPadding + _kFilterBarHeight,
-            bottom: bannerHeight + 12,
+            bottom: slots.controls,
             left: 16,
             right: 16,
             child: _buildBottomControls(

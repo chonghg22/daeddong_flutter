@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 
@@ -74,12 +73,12 @@ class _AdmobBannerWidgetState extends State<AdmobBannerWidget> {
     );
   }
 
-  Widget _buildAd(BannerAd ad) {
-    final view = AdWidget(ad: ad);
-    if (defaultTargetPlatform != TargetPlatform.iOS) return view;
-    // iOS 는 광고보다 넓게 그리면 남는 양옆이 검게 나온다.
-    return Center(
-      child: SizedBox(width: ad.size.width.toDouble(), child: view),
-    );
-  }
+  /// 광고보다 넓게 그리면 iOS 는 양옆이 검게 나오고, Android 는 보이지 않는 양옆이
+  /// 네이버 로고와 지도를 누르는 것을 막는다.
+  Widget _buildAd(BannerAd ad) => Center(
+    child: SizedBox(
+      width: ad.size.width.toDouble(),
+      child: AdWidget(ad: ad),
+    ),
+  );
 }
