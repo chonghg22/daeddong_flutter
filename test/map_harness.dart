@@ -193,6 +193,7 @@ class FakeRepository implements ToiletRepository {
 class FakeGeolocator extends GeolocatorPlatform {
   bool serviceEnabled = true;
   LocationPermission permission = LocationPermission.denied;
+  LocationAccuracyStatus accuracy = LocationAccuracyStatus.precise;
   int positionRequests = 0;
   final positions = StreamController<Position>.broadcast();
 
@@ -200,7 +201,7 @@ class FakeGeolocator extends GeolocatorPlatform {
     Position(
       latitude: lat,
       longitude: lng,
-      timestamp: DateTime(2026),
+      timestamp: DateTime.now(),
       accuracy: 5,
       altitude: 0,
       altitudeAccuracy: 0,
@@ -213,6 +214,9 @@ class FakeGeolocator extends GeolocatorPlatform {
 
   @override
   Future<LocationPermission> checkPermission() async => permission;
+
+  @override
+  Future<LocationAccuracyStatus> getLocationAccuracy() async => accuracy;
 
   @override
   Future<bool> isLocationServiceEnabled() async => serviceEnabled;

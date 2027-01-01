@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 
 class AppConstants {
@@ -19,14 +20,29 @@ class AppConstants {
   // ── AdMob ──────────────────────────────────────────────────────────
   static const bool _isRelease = bool.fromEnvironment('dart.vm.product');
 
-  static const String _testBannerAdUnitId =
+  // Google 공개 테스트 배너 ID. 광고 단위 ID 는 플랫폼마다 따로 쓴다.
+  static const String _androidTestBannerAdUnitId =
       'ca-app-pub-3940256099942544/6300978111';
+  static const String _iosTestBannerAdUnitId =
+      'ca-app-pub-3940256099942544/2934735716';
+
+  /// 릴리스 빌드에서 배너 ID 를 읽는 `.env` 키. iOS 의 AdMob "앱 ID" 는
+  /// `ios/Flutter/Daeddong.xcconfig` 에 있다.
+  static String get bannerAdUnitIdKey =>
+      defaultTargetPlatform == TargetPlatform.iOS
+      ? 'ADMOB_DAEDDONG_IOS_BANNER_ID'
+      : 'ADMOB_DAEDDONG_BANNER_ID';
 
   static String get bannerAdUnitId {
-    if (!_isRelease) return _testBannerAdUnitId;
-    final releaseBannerId = dotenv.env['ADMOB_DAEDDONG_BANNER_ID'];
+    if (!_isRelease) {
+      return defaultTargetPlatform == TargetPlatform.iOS
+          ? _iosTestBannerAdUnitId
+          : _androidTestBannerAdUnitId;
+    }
+    final key = bannerAdUnitIdKey;
+    final releaseBannerId = dotenv.env[key];
     if (releaseBannerId == null || releaseBannerId.isEmpty) {
-      throw StateError('ADMOB_DAEDDONG_BANNER_ID is missing in release build.');
+      throw StateError('$key is missing in release build.');
     }
     return releaseBannerId;
   }

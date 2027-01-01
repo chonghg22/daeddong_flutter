@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 
@@ -68,8 +69,17 @@ class _AdmobBannerWidgetState extends State<AdmobBannerWidget> {
     return SizedBox(
       height: 50,
       child: _loaded && _bannerAd != null
-          ? AdWidget(ad: _bannerAd!)
+          ? _buildAd(_bannerAd!)
           : const SizedBox.shrink(),
+    );
+  }
+
+  Widget _buildAd(BannerAd ad) {
+    final view = AdWidget(ad: ad);
+    if (defaultTargetPlatform != TargetPlatform.iOS) return view;
+    // iOS 는 광고보다 넓게 그리면 남는 양옆이 검게 나온다.
+    return Center(
+      child: SizedBox(width: ad.size.width.toDouble(), child: view),
     );
   }
 }

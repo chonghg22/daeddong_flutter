@@ -245,10 +245,21 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     }
   }
 
-  /// Android 에서 "대략적인 위치"만 허용했는지. permission_handler 는 이때도 거부로
-  /// 알려 주지만 지도를 근처로 옮길 만큼의 위치는 받을 수 있다.
+  /// 더 물어도 시스템 팝업이 뜨지 않아 설정에서만 켤 수 있는지. iOS 는 한 번 거부하면
+  /// 바로 이 상태가 되고, 자녀 보호 등으로 막히면 restricted 로 알려 준다.
+  static bool _isBlocked(PermissionStatus? status) =>
+      status != null && (status.isPermanentlyDenied || status.isRestricted);
+
+  /// "대략적인 위치"만 허용했는지. Android 의 permission_handler 는 이때도 거부로 알려
+  /// 주지만 지도를 근처로 옮길 만큼의 위치는 받을 수 있다. iOS 는 "정확한 위치"를 꺼도
+  /// 허용으로 알려 주므로 정확도를 따로 확인한다.
   Future<bool> _hasOnlyApproximate(PermissionStatus status) async {
-    if (status.isGranted) return _approximateOnly = false;
+    if (status.isGranted) {
+      return _approximateOnly =
+          defaultTargetPlatform == TargetPlatform.iOS &&
+          await Geolocator.getLocationAccuracy() ==
+              LocationAccuracyStatus.reduced;
+    }
     final permission = await Geolocator.checkPermission();
     return _approximateOnly =
         permission == LocationPermission.whileInUse ||
@@ -268,7 +279,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
       if (!mounted) return;
       final wasApproximate = await _hasOnlyApproximate(status);
       if (!mounted) return;
-      if (wasApproximate ? openSettings : status.isPermanentlyDenied) {
+      if (wasApproximate ? openSettings : _isBlocked(status)) {
         setState(() => _locationPermission = status);
         _waitingForSettings = true;
         if (!await openAppSettings()) _waitingForSettings = false;
@@ -314,7 +325,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     if (!mounted) return;
     setState(() => _locationPermission = status);
     // 대략적인 위치 그대로 돌아왔으면 보던 지도를 둔다.
-    if (status.isGranted || (approximate && !wasApproximate)) {
+    if (approximate ? !wasApproximate : status.isGranted) {
       await _moveToCurrentLocation(requested: true, approximate: approximate);
     }
   }
@@ -1133,7 +1144,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
 
   Widget _buildFirstRunCard(MapState state) {
     final locationAction =
-        _approximateOnly || _locationPermission?.isPermanentlyDenied == true
+        _approximateOnly || _isBlocked(_locationPermission)
         ? '위치 설정 열기'
         : '내 위치로 찾기';
     final requestLocation = _requestingLocation

@@ -3,7 +3,8 @@ import 'package:flutter/foundation.dart';
 /// 전역 오류 핸들러.
 ///
 /// 별도 크래시 수집 SDK는 쓰지 않는다. 크래시 확인은 Play Console의
-/// Android vitals로 한다(네이티브·Java 크래시/ANR만 집계, Dart 예외는 집계 안 됨).
+/// Android vitals와 App Store Connect의 충돌 보고로 한다(네이티브 크래시만 집계,
+/// Dart 예외는 집계 안 됨).
 /// 여기서는 잡히지 않은 Dart 오류가 앱을 종료시키지 않도록 받아서
 /// debugPrint로만 남긴다.
 class CrashReporting {

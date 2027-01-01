@@ -8,7 +8,7 @@ Flutter 기반 공중화장실 위치 지도 앱.
 
 | 항목 | 내용 |
 |------|------|
-| 플랫폼 | Android (현재 주력) |
+| 플랫폼 | Android (현재 주력), iPhone iOS 15 이상 (출시 전, iPad 미지원) |
 | 언어/프레임워크 | Flutter (Dart) |
 | 상태관리 | flutter_riverpod |
 | 라우팅 | go_router |
@@ -97,6 +97,37 @@ lib/
 - 네이버맵 Client ID: `REDACTED_NAVER_CLIENT_ID` (meta-data)
 - AdMob Application ID: meta-data로 주입 (현재 테스트 ID)
 - 딥링크 queries: `nmap://` (네이버맵), `kakaomap://` (카카오맵)
+
+---
+
+## iOS 설정
+
+**빌드**
+- Xcode 26 이상. 플러그인은 SwiftPM 으로만 받는다. CocoaPods 와 Podfile 은 쓰지 않는다.
+- flavor(Xcode scheme)는 Android 와 같은 `daeddong`, 번들 ID 는 `kr.co.daeddong`, 버전은 `pubspec.yaml` 을 따른다.
+
+```bash
+# 시뮬레이터
+flutter run --flavor daeddong -t lib/main_daeddong.dart
+
+# 출시용. 이 앱은 "앱을 쓰는 동안"만 위치를 쓰므로 "항상 허용" 요청 코드를 뺀다.
+BYPASS_PERMISSION_LOCATION_ALWAYS=1 flutter build ipa --flavor daeddong -t lib/main_daeddong.dart
+```
+
+- **처음 빌드와 출시 빌드는 Xcode 화면이 아니라 위 명령으로 한다.** `permission_handler` 는 실행한 폴더에서 `ios/Runner/Info.plist` 를 찾아 위치 권한 코드를 넣는다. Xcode 에서 바로 빌드하면 못 찾아서 위치 권한이 늘 거부로 나올 수 있다.
+- 출시 빌드 전에 `.env` 의 `UMAMI_HOST`·`UMAMI_WEBSITE_ID` 가 `.env.example` 과 같은지 직접 확인한다(Android 의 Gradle 검사는 iOS 빌드에서 돌지 않는다).
+- 서명 팀 ID 는 저장소에 넣지 않는다.
+- 네이버 지도 SDK 는 `Package.resolved` 로 3.23.0(Android 와 같은 버전)에 고정한다. 3.24.3 은 `flutter_naver_map` 1.4.4 와 최소 iOS 버전이 맞지 않아 빌드가 깨진다.
+
+**파일**
+- `ios/Flutter/Daeddong.xcconfig`: AdMob iOS 앱 ID(지금은 Google 테스트 ID)
+- `ios/Runner/Info.plist`: 앱 이름, 위치 권한 문구, `nmap`·`kakaomap` 스킴, 광고 측정용 `SKAdNetworkItems`
+- `ios/Runner/PrivacyInfo.xcprivacy`: 앱이 모으는 정보. `docs/privacy-policy.md` 를 고치면 함께 본다.
+- `ios/Runner/MyToiletsStorage.swift`: "내 화장실" 저장소. iCloud 백업에서 뺀다.
+
+**외부 등록**
+- 네이버 클라우드 Maps Application 의 iOS Bundle ID 에 `kr.co.daeddong` 이 있어야 지도가 나온다.
+- AdMob 에 iOS 앱을 등록하면 앱 ID 는 `Daeddong.xcconfig`, 배너 단위 ID 는 `.env` 의 `ADMOB_DAEDDONG_IOS_BANNER_ID` 에 넣는다. 배너 ID 가 없는 릴리스 빌드는 광고 없이 동작한다.
 
 ---
 

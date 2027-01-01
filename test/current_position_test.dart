@@ -17,10 +17,10 @@ class _FakeGeolocator extends GeolocatorPlatform {
   }
 }
 
-final _position = Position(
+Position _positionAt(DateTime timestamp) => Position(
   longitude: 126.978,
   latitude: 37.5665,
-  timestamp: DateTime(2026),
+  timestamp: timestamp,
   accuracy: 1,
   altitude: 0,
   altitudeAccuracy: 0,
@@ -29,6 +29,8 @@ final _position = Position(
   speed: 0,
   speedAccuracy: 0,
 );
+
+final _position = _positionAt(DateTime(2026));
 
 void main() {
   late _FakeGeolocator geolocator;
@@ -126,4 +128,31 @@ void main() {
     expectStopped();
     popup(tester, open: false);
   });
+
+  testWidgets('iOS 에서 새 위치가 안 오면 5분 안에 구해 둔 위치를 쓴다', (tester) async {
+    popup(tester, open: false);
+    start();
+    final recent = _positionAt(
+      DateTime.now().subtract(const Duration(minutes: 2)),
+    );
+    geolocator.positions.add(recent);
+    await tester.pump(const Duration(seconds: 2));
+    expect(result, isNull);
+    await tester.pump(const Duration(seconds: 2));
+    expect(result, recent);
+    expectStopped();
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+  testWidgets('iOS 는 예전에 구해 둔 위치를 버리고 새 위치를 기다린다', (tester) async {
+    popup(tester, open: false);
+    start();
+    geolocator.positions.add(_position);
+    await tester.pump();
+    expect(result, isNull);
+    final fresh = _positionAt(DateTime.now());
+    geolocator.positions.add(fresh);
+    await tester.pump();
+    expect(result, fresh);
+    expectStopped();
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 }
