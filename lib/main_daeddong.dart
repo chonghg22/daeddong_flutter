@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_naver_map/flutter_naver_map.dart';
@@ -84,7 +85,20 @@ class DaeddongApp extends StatelessWidget {
       title: '대똥여지도',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light,
+      builder: avoidSideCutout,
       routerConfig: appRouter,
     );
   }
+}
+
+/// iPhone 을 가로로 돌리면 카메라 자리가 옆으로 와서 왼쪽·오른쪽 버튼을 가린다.
+/// 양옆만 비운다. 세로 화면과 Android 는 그대로다.
+@visibleForTesting
+Widget avoidSideCutout(BuildContext context, Widget? child) {
+  final content = child ?? const SizedBox.shrink();
+  if (defaultTargetPlatform != TargetPlatform.iOS) return content;
+  return ColoredBox(
+    color: Theme.of(context).colorScheme.surface,
+    child: SafeArea(top: false, bottom: false, child: content),
+  );
 }

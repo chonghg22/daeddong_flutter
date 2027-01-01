@@ -117,6 +117,7 @@ BYPASS_PERMISSION_LOCATION_ALWAYS=1 flutter build ipa --flavor daeddong -t lib/m
 - **처음 빌드와 출시 빌드는 Xcode 화면이 아니라 위 명령으로 한다.** `permission_handler` 는 실행한 폴더에서 `ios/Runner/Info.plist` 를 찾아 위치 권한 코드를 넣는다. Xcode 에서 바로 빌드하면 못 찾아서 위치 권한이 늘 거부로 나올 수 있다.
 - 출시 빌드 전에 `.env` 의 `UMAMI_HOST`·`UMAMI_WEBSITE_ID` 가 `.env.example` 과 같은지 직접 확인한다(Android 의 Gradle 검사는 iOS 빌드에서 돌지 않는다).
 - 서명 팀 ID 는 저장소에 넣지 않는다.
+- 네이버 지도 SDK 는 `Package.resolved` 로 3.23.0(Android 와 같은 버전)에 고정한다. 3.24.3 은 `flutter_naver_map` 1.4.4 와 최소 iOS 버전이 맞지 않아 빌드가 깨진다.
 
 **파일**
 - `ios/Flutter/Daeddong.xcconfig`: AdMob iOS 앱 ID(지금은 Google 테스트 ID)

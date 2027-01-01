@@ -129,6 +129,20 @@ void main() {
     popup(tester, open: false);
   });
 
+  testWidgets('iOS 에서 새 위치가 안 오면 5분 안에 구해 둔 위치를 쓴다', (tester) async {
+    popup(tester, open: false);
+    start();
+    final recent = _positionAt(
+      DateTime.now().subtract(const Duration(minutes: 2)),
+    );
+    geolocator.positions.add(recent);
+    await tester.pump(const Duration(seconds: 2));
+    expect(result, isNull);
+    await tester.pump(const Duration(seconds: 2));
+    expect(result, recent);
+    expectStopped();
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
   testWidgets('iOS 는 예전에 구해 둔 위치를 버리고 새 위치를 기다린다', (tester) async {
     popup(tester, open: false);
     start();

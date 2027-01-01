@@ -13,8 +13,8 @@ import 'package:geolocator/geolocator.dart';
 /// `getCurrentPosition` 은 자체 제한 없이는 취소할 수 없어서, 구독을 끊으면 위치
 /// 요청도 멈추는 `getPositionStream` 을 쓴다.
 ///
-/// iOS 는 이 스트림의 첫 값으로 예전에 구해 둔 위치를 줄 수 있어, 오래된 값은 버리고
-/// 새 위치를 기다린다.
+/// iOS 는 이 스트림의 첫 값으로 예전에 구해 둔 위치를 줄 수 있다. 그러면 새 위치를
+/// [_freshWait] 만큼 더 기다리고, 안 오면 [_maxCachedAge] 안의 값만 쓴다.
 Future<Position> getCurrentPositionOnce({
   Duration timeLimit = const Duration(seconds: 10),
   Duration maxWait = const Duration(minutes: 2),
@@ -35,6 +35,7 @@ Future<Position> getCurrentPositionOnce({
         : null;
   }
 
+  Timer? cachedTimer;
   final maxTimer = Timer(maxWait, timeOut);
   final lifecycle = AppLifecycleListener(onStateChange: onStateChange);
   onStateChange(WidgetsBinding.instance.lifecycleState);
@@ -45,8 +46,16 @@ Future<Position> getCurrentPositionOnce({
         ),
       ).listen(
         (position) {
-          if (_isCached(position)) return;
-          if (!result.isCompleted) result.complete(position);
+          void complete() {
+            if (!result.isCompleted) result.complete(position);
+          }
+
+          if (defaultTargetPlatform != TargetPlatform.iOS) return complete();
+          final age = DateTime.now().difference(position.timestamp);
+          if (age <= const Duration(seconds: 10)) return complete();
+          if (age > _maxCachedAge) return;
+          cachedTimer?.cancel();
+          cachedTimer = Timer(_freshWait, complete);
         },
         onError: fail,
         onDone: () => fail(StateError('위치 요청이 결과 없이 끝남')),
@@ -56,12 +65,12 @@ Future<Position> getCurrentPositionOnce({
     return await result.future;
   } finally {
     timer?.cancel();
+    cachedTimer?.cancel();
     maxTimer.cancel();
     lifecycle.dispose();
     unawaited(positions.cancel());
   }
 }
 
-bool _isCached(Position position) =>
-    defaultTargetPlatform == TargetPlatform.iOS &&
-    DateTime.now().difference(position.timestamp) > const Duration(seconds: 10);
+const _freshWait = Duration(seconds: 3);
+const _maxCachedAge = Duration(minutes: 5);
