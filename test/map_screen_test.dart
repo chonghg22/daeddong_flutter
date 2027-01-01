@@ -272,6 +272,44 @@ void main() {
       expect(find.text('근처 화장실을 찾는 중이에요'), findsNothing);
     });
 
+    // iOS 의 permission_handler 는 "정확한 위치"를 꺼도 허용으로 알려 준다.
+    testWidgets('iOS 에서 정확한 위치를 끄면 거리는 추천하지 않고 설정을 연다', (tester) async {
+      final harness = MapHarness(tester)
+        ..geolocatorAfterRequest = LocationPermission.whileInUse
+        ..geolocator.accuracy = LocationAccuracyStatus.reduced;
+      harness.repository.toilets = [_toilet];
+      await harness.pump();
+      await tester.tap(find.text('내 위치로 찾기'));
+      await harness.settle();
+      harness.geolocator.locate(37.5665, 126.978);
+      await harness.settle();
+      expect(find.text('지도에서 화장실 찾기'), findsOneWidget);
+      expect(find.textContaining('직선거리'), findsNothing);
+
+      await tester.tap(find.text('위치 설정 열기'));
+      await harness.settle();
+      expect(harness.settingsOpened, 1);
+      // 그대로 돌아오면 다시 찾지 않고, 정확한 위치를 켜면 찾는다.
+      await harness.leaveAndReturn();
+      expect(harness.geolocator.positionRequests, 1);
+      await tester.tap(find.text('위치 설정 열기'));
+      await harness.settle();
+      harness.geolocator.accuracy = LocationAccuracyStatus.precise;
+      await harness.leaveAndReturn();
+      harness.geolocator.locate(37.5665, 126.978);
+      await harness.settle();
+      expect(find.textContaining('직선거리'), findsOneWidget);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+    testWidgets('iOS 에서 기기 제한으로 막혀 있으면 설정을 연다', (tester) async {
+      final harness = MapHarness(tester, firstLaunch: false)
+        ..permission = PermissionStatus.restricted;
+      await harness.pump();
+      await tester.tap(find.byTooltip('내 위치'));
+      await harness.settle();
+      expect(harness.settingsOpened, 1);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
     testWidgets('대략적인 위치도 돌아와서 옮긴다', (tester) async {
       final harness = MapHarness(tester)
         ..permissionAfterRequest = PermissionStatus.denied

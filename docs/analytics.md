@@ -32,14 +32,14 @@
 | 키 | 값 | 예 |
 | --- | --- | --- |
 | `app_version` | 버전 이름 | `1.0.0` |
-| `app_build` | Android 버전 코드. Umami가 숫자를 `13.0000`으로 저장해서 문자열로 보낸다 | `13` |
+| `app_build` | Android 버전 코드(iOS 는 빌드 번호). Umami가 숫자를 `13.0000`으로 저장해서 문자열로 보낸다 | `13` |
 
 값은 Flutter가 빌드할 때 `pubspec.yaml`(또는 `--build-name`/`--build-number`)에서 넣어 주는 `appBuildName`·`appBuildNumber`다. 별도 패키지나 네이티브 호출이 없다. 값이 없으면 그 키만 빼고 이벤트는 그대로 보낸다.
 
 기존 이벤트 요청의 공통 필드: `website`(사이트 id), `hostname`=`app.daeddong`, `url`=`/app`, `name`, `id`(설치마다 만든 무작위 UUID — Umami 세션·재방문 묶음용).
 내 화장실 이벤트 두 개는 앱 버전만 data로 보내고 설치별 `id`도 생략하며 전송은 최대 1회 시도한다. 이름·좌표·검색어·메모(출입문 비밀번호 포함)·내 화장실 식별자는 전달하지 않는다. 수정, 조회, 취소, 실패나 이미 처리한 요청은 기록하지 않는다. 네트워크 실패나 앱 종료에 따라 측정이 빠질 수 있다.
 
-User-Agent는 `Mozilla/5.0 (Linux; Android) DaeddongApp` 고정.
+User-Agent는 Android `Mozilla/5.0 (Linux; Android) DaeddongApp`, iOS `Mozilla/5.0 (iPhone; CPU iPhone OS like Mac OS X) DaeddongApp` 고정.
 
 ### v13(1.0.0+13)에서 뜻이 바뀐 값
 

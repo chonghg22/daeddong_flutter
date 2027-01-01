@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:geolocator/geolocator.dart';
 
@@ -11,6 +12,9 @@ import 'package:geolocator/geolocator.dart';
 ///
 /// `getCurrentPosition` 은 자체 제한 없이는 취소할 수 없어서, 구독을 끊으면 위치
 /// 요청도 멈추는 `getPositionStream` 을 쓴다.
+///
+/// iOS 는 이 스트림의 첫 값으로 예전에 구해 둔 위치를 줄 수 있어, 오래된 값은 버리고
+/// 새 위치를 기다린다.
 Future<Position> getCurrentPositionOnce({
   Duration timeLimit = const Duration(seconds: 10),
   Duration maxWait = const Duration(minutes: 2),
@@ -41,6 +45,7 @@ Future<Position> getCurrentPositionOnce({
         ),
       ).listen(
         (position) {
+          if (_isCached(position)) return;
           if (!result.isCompleted) result.complete(position);
         },
         onError: fail,
@@ -56,3 +61,7 @@ Future<Position> getCurrentPositionOnce({
     unawaited(positions.cancel());
   }
 }
+
+bool _isCached(Position position) =>
+    defaultTargetPlatform == TargetPlatform.iOS &&
+    DateTime.now().difference(position.timestamp) > const Duration(seconds: 10);
