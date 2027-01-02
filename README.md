@@ -156,6 +156,7 @@ BYPASS_PERMISSION_LOCATION_ALWAYS=1 PERMISSION_LOCATION=0 flutter build ipa --fl
 - 릴리즈/디버그 자동 전환 (`dart.vm.product` 환경변수 활용)
 - 디버그: 공식 테스트 광고 단위 ID 사용
 - 릴리즈: 실제 광고 단위 ID 사용
+- iPhone: 추적 허용을 묻지 않고 비맞춤 광고만 요청한다. 게시자 자사 ID 도 끈다(`lib/core/services/ads_bootstrap.dart`). Android 요청은 기본값 그대로다.
 
 ### Google Play 앱 등록
 - daeddong: `kr.co.daeddong`

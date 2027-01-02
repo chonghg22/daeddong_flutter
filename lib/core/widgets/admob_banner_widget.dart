@@ -41,7 +41,7 @@ class _AdmobBannerWidgetState extends State<AdmobBannerWidget> {
     _bannerAd = BannerAd(
       adUnitId: adUnitId,
       size: AdSize.banner,
-      request: const AdRequest(),
+      request: AdsBootstrap.bannerRequest,
       listener: BannerAdListener(
         onAdLoaded: (_) {
           if (mounted) setState(() => _loaded = true);
