@@ -122,6 +122,7 @@ BYPASS_PERMISSION_LOCATION_ALWAYS=1 flutter build ipa --flavor daeddong -t lib/m
 **파일**
 - `ios/Flutter/Daeddong.xcconfig`: AdMob iOS 앱 ID(지금은 Google 테스트 ID)
 - `ios/Runner/Info.plist`: 앱 이름, 위치 권한 문구, `nmap`·`kakaomap` 스킴, 광고 측정용 `SKAdNetworkItems`
+- `ios/Runner/Info.plist` 의 `ITSAppUsesNonExemptEncryption` = `false`: 이 앱의 암호화는 HTTPS 같은 표준 통신 암호화뿐이다. 다만 Flutter 는 Apple OS 가 아니라 엔진에 든 BoringSSL 로 통신하므로 **프랑스에 배포하지 않을 때만** 맞다. 프랑스를 배포 국가에 넣으려면 먼저 App Store Connect 에 프랑스 암호화 신고서를 올리고 이 값을 다시 정한다.
 - `ios/Runner/PrivacyInfo.xcprivacy`: 앱이 모으는 정보. `docs/privacy-policy.md` 를 고치면 함께 본다.
 - `ios/Runner/MyToiletsStorage.swift`: "내 화장실" 저장소. iCloud 백업에서 뺀다.
 
