@@ -111,16 +111,24 @@ lib/
 flutter run --flavor daeddong -t lib/main_daeddong.dart
 
 # 출시용. 이 앱은 "앱을 쓰는 동안"만 위치를 쓰므로 "항상 허용" 요청 코드를 뺀다.
-BYPASS_PERMISSION_LOCATION_ALWAYS=1 flutter build ipa --flavor daeddong -t lib/main_daeddong.dart
+BYPASS_PERMISSION_LOCATION_ALWAYS=1 PERMISSION_LOCATION=0 flutter build ipa --flavor daeddong -t lib/main_daeddong.dart
 ```
 
 - **처음 빌드와 출시 빌드는 Xcode 화면이 아니라 위 명령으로 한다.** `permission_handler` 는 실행한 폴더에서 `ios/Runner/Info.plist` 를 찾아 위치 권한 코드를 넣는다. Xcode 에서 바로 빌드하면 못 찾아서 위치 권한이 늘 거부로 나올 수 있다.
+- "항상 허용" 요청 코드는 두 플러그인에 있다. `BYPASS_PERMISSION_LOCATION_ALWAYS=1` 은 `geolocator`, `PERMISSION_LOCATION=0` 은 `permission_handler` 것을 뺀다. `PERMISSION_LOCATION=0` 이어도 `Info.plist` 에 `NSLocationWhenInUseUsageDescription` 이 있으면 "앱을 쓰는 동안" 확인과 요청은 그대로 된다.
+- 위 두 값은 Xcode 캐시에 남은 예전 값에 가려질 수 있고, `flutter clean` 만으로는 바뀌지 않는다. 출시 빌드 뒤 아래 명령이 `0` 인지 확인한다. `0` 이 아니면 이 프로젝트의 DerivedData 폴더를 지우고 `flutter clean` 뒤에 다시 빌드한다.
+
+  ```bash
+  strings -a build/ios/archive/Runner.xcarchive/Products/Applications/Runner.app/Runner | grep -c requestAlwaysAuthorization
+  # 이 프로젝트의 DerivedData 폴더 찾기(저장소 폴더에서 실행)
+  grep -l "<string>$PWD/ios/Runner.xcworkspace</string>" ~/Library/Developer/Xcode/DerivedData/Runner-*/info.plist
+  ```
 - 출시 빌드 전에 `.env` 의 `UMAMI_HOST`·`UMAMI_WEBSITE_ID` 가 `.env.example` 과 같은지 직접 확인한다(Android 의 Gradle 검사는 iOS 빌드에서 돌지 않는다).
 - 서명 팀 ID 는 저장소에 넣지 않는다.
 - 네이버 지도 SDK 는 `Package.resolved` 로 3.23.0(Android 와 같은 버전)에 고정한다. 3.24.3 은 `flutter_naver_map` 1.4.4 와 최소 iOS 버전이 맞지 않아 빌드가 깨진다.
 
 **파일**
-- `ios/Flutter/Daeddong.xcconfig`: AdMob iOS 앱 ID(지금은 Google 테스트 ID)
+- `ios/Flutter/Daeddong.xcconfig`: AdMob iOS 앱 ID
 - `ios/Runner/Info.plist`: 앱 이름, 위치 권한 문구, `nmap`·`kakaomap` 스킴, 광고 측정용 `SKAdNetworkItems`
 - `ios/Runner/Info.plist` 의 `ITSAppUsesNonExemptEncryption` = `false`: 이 앱의 암호화는 HTTPS 같은 표준 통신 암호화뿐이다. 다만 Flutter 는 Apple OS 가 아니라 엔진에 든 BoringSSL 로 통신하므로 **프랑스에 배포하지 않을 때만** 맞다. 프랑스를 배포 국가에 넣으려면 먼저 App Store Connect 에 프랑스 암호화 신고서를 올리고 이 값을 다시 정한다.
 - `ios/Runner/PrivacyInfo.xcprivacy`: 앱이 모으는 정보. `docs/privacy-policy.md` 를 고치면 함께 본다.
@@ -128,7 +136,7 @@ BYPASS_PERMISSION_LOCATION_ALWAYS=1 flutter build ipa --flavor daeddong -t lib/m
 
 **외부 등록**
 - 네이버 클라우드 Maps Application 의 iOS Bundle ID 에 `kr.co.daeddong` 이 있어야 지도가 나온다.
-- AdMob 에 iOS 앱을 등록하면 앱 ID 는 `Daeddong.xcconfig`, 배너 단위 ID 는 `.env` 의 `ADMOB_DAEDDONG_IOS_BANNER_ID` 에 넣는다. 배너 ID 가 없는 릴리스 빌드는 광고 없이 동작한다.
+- AdMob iOS 앱 ID 는 `Daeddong.xcconfig`, 배너 단위 ID 는 `.env` 의 `ADMOB_DAEDDONG_IOS_BANNER_ID` 에 넣는다. 디버그 빌드의 배너는 늘 Google 시험용이다. 배너 ID 가 없는 릴리스 빌드는 광고 없이 동작한다.
 
 ---
 
