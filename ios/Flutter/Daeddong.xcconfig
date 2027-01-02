@@ -1,6 +1,5 @@
 // daeddong flavor 공통 값. 비밀값은 여기에 적지 않는다(공개 저장소).
 
-// AdMob iOS "앱 ID". 지금은 Google 공개 테스트 앱 ID.
-// AdMob에 iOS 앱을 등록하면 이 값만 실제 앱 ID로 바꾼다.
+// AdMob iOS "앱 ID". 앱에 그대로 들어가는 공개 값이다.
 // 광고 단위 ID는 .env 의 ADMOB_DAEDDONG_IOS_BANNER_ID 에 넣는다.
-ADMOB_APP_ID = ca-app-pub-3940256099942544~1458002511
+ADMOB_APP_ID = ca-app-pub-1242280591895560~8072262099
